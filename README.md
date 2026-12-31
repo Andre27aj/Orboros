@@ -56,8 +56,10 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 - **Tes fichiers :** joins-les avec le trombone ou glisse-les dans la conversation (PDF, Word, texte, code, CSV, images ; 20 par message, 50 Mo chacun). Ils sont copiés dans `recus/` et envoyés aux IA de l'équipe, donc aussi aux services en ligne si tu en utilises.
 - **Aperçu :** clique sur un fichier produit pour voir la page, le code ou le document dans l'app.
 - **Tests :** l'app peut lancer le code produit, avec ton accord, sur une copie isolée : sans internet et sans accès à tes autres fichiers. L'équipe corrige si ça échoue.
+- **Session presque pleine :** à 90 % (réglable), une autre IA du salon ou un modèle de ton Mac prend le relais. Sinon l'équipe attend que la session reparte, et te le dit.
 - **Reprise :** après une fermeture, un arrêt ou une limite atteinte, **Reprendre** repart de ce qui n'était pas fini. Le Mac ne se met pas en veille tout seul pendant un travail.
 - **Petites demandes :** une image ou un texte court se fait sans débat ni bilan. Ça se désactive dans les Réglages.
+- **Dictée :** le micro à côté d'**Envoyer** écrit ce que tu dis. Rien ne part avant que tu cliques sur **Envoyer**.
 - **Notifications :** quand l'équipe a fini, te répond ou attend ton accord.
 
 ### Les images
@@ -70,7 +72,10 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 - **Tu gardes la main :** pause, bouton **Interrompre**, validation des images, nombre d'appels limité par demande.
 - **Connexions :** un membre peut consulter GitHub, Google Drive, Notion ou Google Agenda, sans rien pouvoir modifier. GitHub utilise ton compte `gh` ; les autres, les connecteurs de ton compte Claude, donc seulement avec un membre Claude.
 - **Envois avec ton accord :** un membre peut proposer une issue, un commentaire ou des fichiers sur GitHub (toujours sur une branche à part, avec une pull request), ou copier des fichiers dans Google Drive (avec l'app Google Drive pour Mac). Tu vois l'envoi exact et rien ne part sans ton clic. À activer dans la fiche du membre.
-- **Dossier du projet :** l'équipe écrit seulement dans le dossier du projet, ou dans sa copie, et ne lance aucun code hors des tests que tu acceptes.
+- **Commandes du chef :** compiler, installer, publier une version… Seul le chef d'équipe peut le proposer. Chaque commande s'affiche en entier, avec ses risques, et attend ton accord ; elle tourne ensuite pour de vrai, dans ton dossier. À couper dans les Réglages si tu n'en veux pas.
+- **Revenir en arrière :** avant chaque commande du chef, Orboros garde une copie du dossier. Tu y reviens depuis la colonne de droite. Ce qui est déjà en ligne ne change pas.
+- **Limites en clair :** le dashboard montre le pourcentage utilisé de ta session et de ta semaine, pour Claude et Antigravity, et l'heure où ça repart.
+- **Dossier du projet :** l'équipe écrit seulement dans le dossier du projet, ou dans sa copie, et ne lance aucun code hors des tests et des commandes que tu acceptes.
 - **Clés :** elles sont dans le trousseau de ton Mac, et ne partent qu'en https.
 
 ![Le tableau de bord : un vu-mètre par membre et les tokens par jour](design/capture-dashboard.png)

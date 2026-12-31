@@ -48,7 +48,24 @@ struct VueMemoire: View {
 struct CarteAccord: View {
     let accord: Accord
     var repondre: (Bool, Bool) -> Void
-    var body: some View {
+    var body: some View { if let d = accord.dossier { vraie(d) } else { test } }
+    /// Une vraie commande : pas d'accord permanent possible.
+    private func vraie(_ dossier: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Autoriser \(accord.titre) à lancer cette commande ?", systemImage: "terminal.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(Teinte.ambre.couleur)
+            Text(accord.commande).font(.system(size: 13, design: .monospaced)).textSelection(.enabled).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Console.creux, in: RoundedRectangle(cornerRadius: 7))
+            if !accord.raison.isEmpty { Text(accord.raison).font(.system(size: 13)) }
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Terminal.alertes(accord.commande) + (accord.enAttente > 0 ? ["\(accord.enAttente) changement\(accord.enAttente > 1 ? "s" : "") de l'équipe \(accord.enAttente > 1 ? "ne sont" : "n'est") pas encore dans ce dossier."] : []), id: \.self) { Label($0, systemImage: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(EtatTache.echec.couleur) }
+            }
+            Text("Elle tourne pour de vrai sur ton Mac, dans \((dossier as NSString).abbreviatingWithTildeInPath), avec tes droits. Son résultat est envoyé à \(accord.titre). \(accord.retour ? "Une copie du dossier est gardée juste avant : tu pourras revenir en arrière, sauf pour ce qui part en ligne ou s'installe ailleurs." : "Ce dossier est trop gros ou trop général pour en garder une copie : pas de retour en arrière possible.")").font(.system(size: 11)).foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                Button("Autoriser cette fois") { repondre(true, false) }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A)))
+                Button("Refuser") { repondre(false, false) }
+            }
+        }.fixedSize(horizontal: false, vertical: true).padding(16).background(Teinte.ambre.surface, in: RoundedRectangle(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Teinte.ambre.couleur.opacity(0.6), lineWidth: 1.5) }
+    }
+    private var test: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Lancer ce test pour « \(accord.titre) » ?", systemImage: "hand.raised.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(Teinte.ambre.couleur)
             Text(accord.commande).font(.system(size: 13, design: .monospaced)).textSelection(.enabled).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Console.creux, in: RoundedRectangle(cornerRadius: 7))

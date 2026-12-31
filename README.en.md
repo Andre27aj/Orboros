@@ -56,8 +56,10 @@ If you use Gemini, macOS also asks whether Orboros can control Chrome. It needs 
 - **Your files:** attach them with the paperclip or drag them into the conversation (PDF, Word, text, code, CSV, images; 20 per message, 50 MB each). They are copied to `recus/` and sent to the AIs on the team, including online services if you use any.
 - **Preview:** click a file the team produced to see the page, code or document in the app.
 - **Tests:** with your approval, the app can run the code it produced on an isolated copy, with no internet and no access to your other files. The team fixes it if it fails.
+- **Session almost full:** at 90% (adjustable), another AI in the room or a model on your Mac takes over. Otherwise the team waits for the session to reset, and tells you.
 - **Resuming:** after closing the app, stopping, or hitting a limit, **Reprendre** (Resume) picks up what wasn't finished. The Mac doesn't go to sleep on its own while work is running.
 - **Small requests:** an image or a short text is done without debate or summary. You can turn this off in the settings.
+- **Dictation:** the microphone next to **Envoyer** (Send) writes what you say. Nothing is sent until you click **Envoyer**.
 - **Notifications:** when the team is done, replies to you or needs your approval.
 
 ### Images
@@ -70,7 +72,10 @@ If you use Gemini, macOS also asks whether Orboros can control Chrome. It needs 
 - **You stay in charge:** pause, an **Interrompre** (Interrupt) button, image approval, and a limit on calls per request.
 - **Connections:** a member can consult GitHub, Google Drive, Notion or Google Calendar, without being able to change anything. GitHub uses your `gh` account; the others use your Claude account's connectors, so they need a Claude member.
 - **Sending, with your approval:** a member can propose an issue, a comment or files on GitHub (always on a separate branch, with a pull request), or copy files to Google Drive (with the Google Drive app for Mac). You see exactly what will be sent, and nothing leaves without your click. Turn it on in the member's profile.
-- **Project folder:** the team only writes in the project folder, or in its copy, and runs no code apart from the tests you accept.
+- **Leader's commands:** build, install, publish a version… Only the team leader can propose one. Each command is shown in full, with its risks, and waits for your approval; it then runs for real, in your folder. You can turn this off in the settings.
+- **Going back:** before each of the leader's commands, Orboros keeps a copy of the folder. You can return to it from the right-hand column. Anything already online doesn't change.
+- **Clear limits:** the dashboard shows how much of your session and week you have used, for Claude and Antigravity, and when they reset.
+- **Project folder:** the team only writes in the project folder, or in its copy, and runs no code apart from the tests and commands you accept.
 - **Keys:** they live in your Mac's keychain and are only sent over https.
 
 ![The dashboard: one level meter per member, and tokens per day](design/capture-dashboard.png)

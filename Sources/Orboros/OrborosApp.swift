@@ -38,6 +38,10 @@ struct Racine: View {
     @State private var nouveauNom = ""
 
     var body: some View {
+        base
+            .onChange(of: cat.limites) { m.limites = cat.limites }
+    }
+    private var base: some View {
         NavigationSplitView {
             List(selection: $ecran) {
                 Label("Dashboard", systemImage: "chart.bar.fill").tag(Ecran.dashboard)
@@ -89,9 +93,11 @@ struct Racine: View {
             // Gemini passe par Chrome : autant qu'il soit déjà prêt, si une équipe s'en sert.
             if m.equipes.contains(where: { $0.membres.contains { $0.ia == .gemini } }) { try? await VraiesIA.preparerChrome() }
         }
+        .task { await suivreLimites() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in m.reveil() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await cat.revenir() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await cat.lireLimites(); await cat.revenir() } }
         .onReceive(NotificationCenter.default.publisher(for: .ouvrirSalon)) { n in if let id = n.object as? UUID, m.projet(id) != nil { ecran = .salon(id) } }
+        .onChange(of: m.enMarche.count) { Task { await cat.lireLimites() } }
         .onChange(of: m.enMarche.isEmpty) { if !m.enMarche.isEmpty { Notifieur.seul.demander() } }
         .onAppear {
             Notifieur.seul.preparer()
@@ -118,6 +124,13 @@ struct Racine: View {
         } message: { Text(aOublier?.source == nil ? "La discussion va à la corbeille. Le dossier du projet reste sur ton Mac." : "La discussion et la copie de travail vont à la corbeille, avec les changements pas encore appliqués. Ton vrai dossier reste tel quel.") }
     }
 
+    private func suivreLimites() async {
+        while !Task.isCancelled {
+            if NSApp.isActive || !m.enMarche.isEmpty || cat.limites.isEmpty { await cat.lireLimites() }
+            let pause: Double = m.enMarche.isEmpty ? 180 : 75
+            try? await Task.sleep(for: .seconds(pause))
+        }
+    }
     private var nouveau: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Nouveau salon").font(.system(size: 20, weight: .bold))
@@ -206,12 +219,18 @@ struct VueReglages: View {
                 Toggle("Aller vite pour les petites demandes", isOn: $m.reglages.modeRapide)
                 Toggle("Le chef peut proposer de recruter", isOn: $m.reglages.recrutement)
             } header: { Text("Travail") } footer: { Text("Une image ou un texte court se fait sans débat ni bilan. Les vrais projets passent toujours par toute l'équipe. Une recrue n'arrive jamais sans ton accord.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
-            Section("Code") {
+            Section {
                 Toggle("Proposer de tester le code produit", isOn: $m.reglages.proposerTests)
-            }
+                Toggle("Le chef peut proposer des commandes", isOn: $m.reglages.commandes)
+            } header: { Text("Code") } footer: { Text("Compiler, installer, publier… Seul le chef d'équipe peut le faire. Chaque commande s'affiche en entier et attend ton accord.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
             Section("Limites") {
                 Stepper("Appels maximum par demande : \(m.reglages.appelsMax)", value: $m.reglages.appelsMax, in: 10...200, step: 10)
-                Stepper("Alerte au-delà de \(court(m.reglages.alerteTokensJour)) tokens par jour", value: $m.reglages.alerteTokensJour, in: 1_000_000...100_000_000, step: 1_000_000)
+                Picker("Session presque pleine", selection: $m.reglages.relais) { Text("Une autre IA prend le relais").tag(Reglages.Relais.autre); Text("Attendre qu'elle reparte").tag(Reglages.Relais.attendre); Text("Continuer quand même").tag(Reglages.Relais.rien) }
+                if m.reglages.relais != .rien {
+                    Stepper("À partir de \(m.reglages.seuilRelais) %", value: $m.reglages.seuilRelais, in: 60...99, step: 5)
+                    Text("Le relais vient d'une IA déjà dans le salon ou d'un modèle Ollama. S'il n'y en a pas, l'équipe attend.").font(.caption).foregroundStyle(.secondary)
+                }
+                Stepper("Alerte quand une session dépasse \(m.reglages.alerteSession) %", value: $m.reglages.alerteSession, in: 50...95, step: 5)
             }
         }.formStyle(.grouped).frame(width: 560, height: 540)
     }

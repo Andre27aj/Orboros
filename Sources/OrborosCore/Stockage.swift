@@ -39,6 +39,7 @@ public struct Stockage: Sendable {
     }
     func sauvegardes(_ p: UUID) -> URL { racine.appendingPathComponent("sauvegardes/\(p.uuidString)") }
 
+    func retours(_ p: UUID) -> URL { racine.appendingPathComponent("retours/\(p.uuidString)") }
     private var journal: URL { racine.appendingPathComponent("consommation.jsonl") }
     public func usages() -> [Usage] {
         guard let d = try? Data(contentsOf: journal) else { return [] }

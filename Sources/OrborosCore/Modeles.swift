@@ -115,6 +115,8 @@ public struct Projet: Codable, Identifiable, Equatable, Sendable {
     /// Ce qui a été posé dans le vrai dossier, du plus ancien au plus récent.
     public var applications: [Application]?
     public var series: [Serie]?
+    /// États gardés avant les commandes du chef, du plus ancien au plus récent.
+    public var retours: [Retour]?
     public var reprise: Reprise?
     public var interrompu: Bool { reprise?.arret == true }
     public init(nom: String, dossier: String, equipe: UUID? = nil) { self.nom = nom; self.dossier = dossier; self.equipe = equipe }
@@ -137,6 +139,12 @@ public struct Accord: Identifiable, Equatable, Sendable {
     public var titre: String
     public var commande: String
     public var raison: String
+    /// Le vrai dossier où elle tourne ; nil pour un test dans l'espace isolé.
+    public var dossier: String?
+    /// Changements de l'équipe qui n'y sont pas encore.
+    public var enAttente = 0
+    /// Une copie du dossier peut être gardée juste avant.
+    public var retour = false
     public init(projet: UUID, titre: String, commande: String, raison: String) { self.projet = projet; self.titre = titre; self.commande = commande; self.raison = raison }
 }
 
@@ -168,7 +176,13 @@ public struct Reglages: Codable, Equatable, Sendable {
     /// Où sont rangés les nouveaux projets.
     public var dossierProjets = "~/Orboros"
     public var appelsMax = 40
-    public var alerteTokensJour = 10_000_000
+    /// En pour cent de la session.
+    public var alerteSession = 80
+    /// Quand une session est presque pleine.
+    public enum Relais: String, Codable, CaseIterable, Sendable { case autre, attendre, rien }
+    public var relais = Relais.autre, seuilRelais = 90
+    /// Le chef peut proposer des commandes ; chacune attend l'accord du patron.
+    public var commandes = true
     /// Proposer de lancer le code produit, dans un espace isolé.
     public var proposerTests = true
     /// Les petites demandes se font sans débat ni bilan.
@@ -188,7 +202,10 @@ public struct Reglages: Codable, Equatable, Sendable {
         modeRapide = try c.decodeIfPresent(Bool.self, forKey: .modeRapide) ?? modeRapide
         guideVu = try c.decodeIfPresent(Bool.self, forKey: .guideVu) ?? guideVu
         recrutement = try c.decodeIfPresent(Bool.self, forKey: .recrutement) ?? recrutement
-        alerteTokensJour = try c.decodeIfPresent(Int.self, forKey: .alerteTokensJour) ?? alerteTokensJour
+        alerteSession = try c.decodeIfPresent(Int.self, forKey: .alerteSession) ?? alerteSession
+        relais = (try? c.decodeIfPresent(Relais.self, forKey: .relais)) ?? relais
+        seuilRelais = try c.decodeIfPresent(Int.self, forKey: .seuilRelais) ?? seuilRelais
+        commandes = try c.decodeIfPresent(Bool.self, forKey: .commandes) ?? commandes
     }
 }
 

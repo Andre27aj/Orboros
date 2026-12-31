@@ -19,6 +19,7 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
     var fichiers = #"[{"chemin":"src/a.js","contenu":"1"},{"chemin":"../dehors.txt","contenu":"x"}]"#
     var demandes: [Demande] = []
     var envois = #"{"envois":[]}"#
+    var pas: [String] = [], commandes = false
     var rangement = "", lectures: [String] = [], fiche = ""
     func demander(_ d: Demande) async throws -> Reponse {
         var u = Usage(d.membre.carte, modele: d.membre.modele); u.entree = 10; u.sortie = 5
@@ -36,11 +37,12 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
             note(d.acces == .ecriture ? "ecrit:\(d.membre.nom)" : d.membre.nom); return Reponse(texte: "fait", usages: [u])
         }
         if s.contains("\"action\"") { note("direct:\(d.membre.nom)"); return j(geste) }
-        if s.contains("commande") { note("commande"); return j(#"{"commande":"node src/a.js","raison":"démarre"}"#) }
+        if s.contains("\"commande\"") && s.contains("\"message\"") { note("pas"); return j(v.withLock { pas.isEmpty ? #"{"message":"Fini.","commande":""}"# : pas.removeFirst() }) }
+        if s.contains("\"commande\"") { note("commande"); return j(#"{"commande":"node src/a.js","raison":"démarre"}"#) }
         if s.contains("contenu") { note("fichiers:\(d.membre.nom)"); return j(#"{"message":"ok","fichiers":\#(fichiers)\#(rangement)}"#) }
         if s.contains("deplacer") { note("ecrit:\(d.membre.nom)"); return rangement.isEmpty ? Reponse(texte: "fait", usages: [u]) : j(#"{"message":"rangé"\#(rangement)}"#) }
         if s.contains("chemins") { note("github"); return j(#"{"chemins":\#(v.withLock { lectures.isEmpty ? "[]" : lectures.removeFirst() })}"#) }
-        if s.contains("\"discussion\"") { note("tri"); return j(#"{"message":"idée","genre":"\#(genre)","retenir":\#(retenir)}"#) }
+        if s.contains("\"discussion\"") { note("tri"); return j(#"{"message":"idée","genre":"\#(genre)","commandes":\#(commandes),"retenir":\#(retenir)}"#) }
         if s.contains("taches") { note("plan"); return j(plan) }
         if s.contains("talents") { note("role"); return j(fiche) }
         if s.contains("remarque") { note("avis:\(d.membre.nom)"); return j(v.withLock { avis.count > 1 ? avis.removeFirst() : avis[0] }) }
@@ -923,5 +925,150 @@ final class EnvoiTests: XCTestCase {
         m.disponibles = []; XCTAssertNil(m.equipeAdaptee())
         m.disponibles = [Trouvee(.ollama, "ministral-3:14b", titre: "m")]; XCTAssertTrue(m.equipeAdaptee()!.membres.allSatisfy { $0.ia == .ollama })
         m.disponibles = [Trouvee(.claude, titre: "Claude")]; let e = m.equipeAdaptee()!; XCTAssertTrue(e.membres.contains { $0.ia == .claude }); XCTAssertFalse(e.membres.contains { $0.ia == .gemini || $0.ia == .ollama })
+    }
+}
+
+@MainActor
+final class CommandeTests: XCTestCase {
+    var ia: FausseIA!, m: Moteur!, id: UUID!, tmp: URL!, lancees: Appels!
+    override func setUp() async throws {
+        tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        ia = FausseIA(); ia.genre = "discussion"; ia.commandes = true; lancees = Appels()
+        m = Moteur(ia: ia, stock: Stockage(racine: tmp.appendingPathComponent("a"), projets: tmp.appendingPathComponent("p")))
+        m.equipes = [Equipe(nom: "T", membres: [Membre(nom: "Chef", role: "r", ia: .claude, modele: "sonnet", teinte: .bleu, talents: [.texte]), Membre(nom: "Max", role: "r", ia: .claude, modele: "haiku", teinte: .vert, talents: [.texte, .fichiers])])]
+        let l = lancees!; m.terminal = { c, d in l.note(c, d, nil); return (0, "sortie de \(c)", false) }
+        id = try m.creer("Jeu")
+    }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: tmp) }
+    func c(_ s: String) -> String { #"{"message":"ok","commande":"\#(s)","raison":"r"}"# }
+    func attendre() async throws -> Accord {
+        for _ in 0..<300 where m.accords.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        return try XCTUnwrap(m.accords.first)
+    }
+    func testRienSansAccord() async throws {
+        ia.pas = [c("make")]; try m.envoyer("compile", id); let a = try await attendre()
+        XCTAssertEqual(a.dossier, m.projet(id)!.dossier); XCTAssertEqual(lancees.tous.count, 0)
+        m.repondre(a.id, false); await m.attendreFin(id); XCTAssertEqual(lancees.tous.count, 0); XCTAssertEqual(ia.journal.filter { $0 == "pas" }.count, 1, "un refus arrête tout")
+    }
+    func testInterrompre() async throws {
+        ia.pas = [c("make")]; try m.envoyer("compile", id); _ = try await attendre(); m.arreter(id); await m.attendreFin(id)
+        XCTAssertEqual(lancees.tous.count, 0); XCTAssertTrue(m.accords.isEmpty)
+    }
+    func testChaqueCommandeRedemande() async throws {
+        m.reglages.proposerTests = true
+        ia.pas = [c("git status"), c("make")]; try m.envoyer("compile", id)
+        let a = try await attendre(); m.repondre(a.id, true, toujours: true)
+        XCTAssertNil(m.projet(id)!.testsAcceptes, "toujours ne vaut pas pour une vraie commande")
+        let b = try await attendre(); XCTAssertEqual(lancees.tous.map(\.0), ["git status"]); XCTAssertEqual(b.commande, "make")
+        m.repondre(b.id, true); await m.attendreFin(id)
+        XCTAssertEqual(lancees.tous.map(\.0), ["git status", "make"]); XCTAssertTrue(ia.demandes.last!.prompt.contains("sortie de make"))
+    }
+    func testRevenirAvantUneCommande() async throws {
+        let d = m.projet(id)!.dossier; try "v1".write(toFile: d + "/a", atomically: true, encoding: .utf8)
+        m.terminal = { c, d in if c == "make" { try "v2 plus long".write(toFile: d + "/a", atomically: true, encoding: .utf8) }; return (0, "", false) }
+        ia.pas = [c("ls"), c("make")]; try m.envoyer("compile", id)
+        for _ in 0..<2 { let a = try await attendre(); XCTAssertTrue(a.retour); m.repondre(a.id, true); try await Task.sleep(for: .milliseconds(150)) }
+        await m.attendreFin(id); XCTAssertEqual(m.projet(id)!.retours?.map(\.commande), ["make"], "ls n'a rien changé")
+        m.revenir(m.projet(id)!.retours![0].id, id); await m.attendreFin(id); XCTAssertEqual(try String(contentsOfFile: d + "/a", encoding: .utf8), "v1"); XCTAssertEqual(m.projet(id)!.retours?.count, 2)
+        m.revenir(m.projet(id)!.retours![1].id, id); await m.attendreFin(id); XCTAssertEqual(try String(contentsOfFile: d + "/a", encoding: .utf8), "v2 plus long", "on peut revenir sur le retour")
+    }
+    func testSeulLeChef() async throws {
+        ia.geste = #"{"message":"ok","action":"commandes"}"#; ia.pas = [c("make")]
+        try m.envoyer("@Max compile", id); await m.attendreFin(id); XCTAssertFalse(ia.journal.contains("pas")); XCTAssertEqual(lancees.tous.count, 0)
+        try m.envoyer("@Chef compile", id); let a = try await attendre(); XCTAssertEqual(a.titre, "Chef"); m.repondre(a.id, true); await m.attendreFin(id); XCTAssertEqual(lancees.tous.count, 1)
+    }
+    func testDesactive() async throws {
+        m.reglages.commandes = false; ia.pas = [c("make")]; try m.envoyer("compile", id); await m.attendreFin(id); XCTAssertFalse(ia.journal.contains("pas"))
+    }
+    func testCommandeInterditeJamaisMontree() async throws {
+        ia.pas = [c("sudo rm x")]; try m.envoyer("compile", id); await m.attendreFin(id); XCTAssertEqual(lancees.tous.count, 0); XCTAssertTrue(m.accords.isEmpty)
+        for x in ["a\nb", "ls \u{202E}x", "ls; sudo x", "x\u{200B}", String(repeating: "a", count: 2000)] { XCTAssertNotNil(Terminal.refus(x), x) }
+        for x in ["sh ./build.sh --install", "git log | head -3", "echo pseudo"] { XCTAssertNil(Terminal.refus(x), x) }
+    }
+    func testAlertes() {
+        XCTAssertEqual(Terminal.alertes("git status"), [])
+        for x in ["git push origin main", "gh release create v1 a.zip", "git -C x push"] { XCTAssertTrue(Terminal.alertes(x).contains { $0.contains("publier") }, x) }
+        for x in ["rm -rf build", "git reset --hard", "gh release delete v1"] { XCTAssertTrue(Terminal.alertes(x).contains { $0.contains("effacer") }, x) }
+        XCTAssertEqual(Terminal.alertes("sh ./build.sh --install").count, 2)
+    }
+    func testVraiTerminal() async throws {
+        let d = tmp.path; try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
+        let r = try await Terminal.lancer("echo un; echo deux >&2; pwd; exit 3", d)
+        XCTAssertEqual(r.code, 3); XCTAssertTrue(r.sortie.hasPrefix("un\ndeux\n")); XCTAssertTrue(r.sortie.hasSuffix(tmp.lastPathComponent))
+    }
+    func testInterrompreArreteLesSousProgrammes() async throws {
+        let d = tmp.path; try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
+        let t = Task { try await Terminal.lancer("sh -c 'sleep 2; touch reste' & wait", d) }
+        try await Task.sleep(for: .milliseconds(700)); t.cancel(); _ = try? await t.value
+        try await Task.sleep(for: .seconds(2)); XCTAssertFalse(FileManager.default.fileExists(atPath: d + "/reste"))
+    }
+}
+final class LimiteTests: XCTestCase {
+    func testClaude() throws {
+        let l = try XCTUnwrap(Limites.claude("You are…\n\nCurrent session: 40% used · 1h 52m of 5h · resets Jan 1, 2027 at 12:50am (Europe/Paris)\nCurrent week (all models): 25% used · day 3 of 7 · resets Jan 5, 2027 at 11am (Europe/Paris)\n  91%  Start fresh"))
+        XCTAssertEqual(l.session, 40); XCTAssertEqual(l.semaine, 25)
+        XCTAssertEqual(l.finSession, try Date("2026-12-31T23:50:00Z", strategy: .iso8601)); XCTAssertEqual(l.finSemaine, try Date("2027-01-05T10:00:00Z", strategy: .iso8601))
+        XCTAssertNil(Limites.claude("Not logged in")); XCTAssertEqual(Limites.claude("Current session: 3% used")?.session, 3)
+    }
+    func testAntigravity() throws {
+        let l = Limites.antigravity("Gemini Models\tWeekly Limit Remaining\t92%\t2027-01-07T12:54:39Z\nGemini Models\tFive Hour Limit Remaining\t87%\t2026-12-31T22:54:39Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\nbruit")
+        XCTAssertEqual(l.map(\.session), [13, 0]); XCTAssertEqual(l[0].semaine, 8); XCTAssertNotNil(l[0].finSession); XCTAssertNil(l[1].finSession)
+        var x = Membre(nom: "a", role: "", ia: .antigravity, modele: "Gemini 3 Low", teinte: .bleu, talents: []); XCTAssertEqual(x.limite(l)?.source, .gemini); x.modele = "Claude Sonnet"; XCTAssertEqual(x.limite(l)?.source, .autres); x.ia = .ollama; XCTAssertNil(x.limite(l))
+    }
+}
+
+final class RetourTests: XCTestCase {
+    let f = FileManager.default; var tmp: URL!, d: URL!
+    override func setUp() { tmp = f.temporaryDirectory.appendingPathComponent(UUID().uuidString); d = tmp.appendingPathComponent("jeu"); try? f.createDirectory(at: d.appendingPathComponent(".git"), withIntermediateDirectories: true); ecrire("a", "1"); ecrire(".git/HEAD", "x"); try? f.createSymbolicLink(at: d.appendingPathComponent("lien"), withDestinationURL: URL(fileURLWithPath: "/etc/hosts")) }
+    override func tearDown() { try? f.removeItem(at: tmp) }
+    func ecrire(_ n: String, _ s: String) { try! s.write(to: d.appendingPathComponent(n), atomically: true, encoding: .utf8) }
+    func lire(_ n: String) -> String? { try? String(contentsOf: d.appendingPathComponent(n), encoding: .utf8) }
+    func testRemetTout() throws {
+        let g = tmp.appendingPathComponent("garde/1"), avant = Retours.empreinte(d.path); XCTAssertNotNil(avant)
+        try Retours.prendre(d.path, vers: g); XCTAssertEqual(Retours.empreinte(d.path), avant)
+        ecrire("a", "22"); ecrire("neuf", "n"); try f.removeItem(at: d.appendingPathComponent(".git")); XCTAssertNotEqual(Retours.empreinte(d.path), avant)
+        try Retours.remettre(g, dans: d.path)
+        XCTAssertEqual(lire("a"), "1"); XCTAssertNil(lire("neuf")); XCTAssertEqual(lire(".git/HEAD"), "x"); XCTAssertEqual(try f.destinationOfSymbolicLink(atPath: d.path + "/lien"), "/etc/hosts"); XCTAssertTrue(f.fileExists(atPath: "/etc/hosts"))
+        XCTAssertTrue(f.fileExists(atPath: g.path + "/a"), "le point reste utilisable")
+    }
+    func testDossiersTropGeneraux() {
+        for x in ["/", "/Users", "/Users/moi", "/Users/moi/Documents", "/Users/moi/Library"] { XCTAssertFalse(Retours.permis(x, maison: "/Users/moi"), x) }
+        for x in ["/Users/moi/Perso/Code/Jeu", "/Users/moi/Documents/Jeu", "/Volumes/D/Jeu"] { XCTAssertTrue(Retours.permis(x, maison: "/Users/moi"), x) }
+        XCTAssertThrowsError(try Retours.remettre(tmp.appendingPathComponent("absent"), dans: d.path)); XCTAssertEqual(lire("a"), "1")
+    }
+}
+@MainActor
+final class RelaisTests: XCTestCase {
+    var ia: FausseIA!, m: Moteur!, id: UUID!, tmp: URL!
+    let bientot = Date().addingTimeInterval(3600)
+    override func setUp() async throws {
+        tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        ia = FausseIA(); ia.genre = "discussion"
+        m = Moteur(ia: ia, stock: Stockage(racine: tmp.appendingPathComponent("a"), projets: tmp.appendingPathComponent("p")))
+        equipe([.claude, .antigravity]); id = try m.creer("Jeu")
+    }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: tmp) }
+    func equipe(_ l: [IA]) { m.equipes = [Equipe(nom: "T", membres: l.enumerated().map { Membre(nom: $0 == 0 ? "Chef" : "M\($0)", role: "r", ia: $1, modele: "x", teinte: .bleu, talents: [.texte]) })] }
+    func testRelaisPuisRetour() async throws {
+        m.limites = [Limite(.claude, session: 89, finSession: bientot)]; XCTAssertEqual(m.equipe(id).chef!.ia, .claude)
+        m.limites = [Limite(.claude, session: 92, finSession: bientot)]
+        XCTAssertEqual(m.equipe(id).chef!.ia, .antigravity); XCTAssertEqual(m.equipe(id).chef!.nom, "Chef"); XCTAssertEqual(m.equipeComplete(id).chef!.ia, .claude, "l'équipe enregistrée ne change pas")
+        try m.envoyer("salut", id); await m.attendreFin(id); XCTAssertEqual(ia.demandes.last!.membre.ia, .antigravity); XCTAssertTrue(m.projet(id)!.messages.contains { $0.texte.contains("92 %") })
+        m.limites = [Limite(.claude, session: 92, finSession: Date().addingTimeInterval(-1))]; XCTAssertEqual(m.equipe(id).chef!.ia, .claude, "la session est repartie")
+    }
+    func testJamaisUneIAHorsDuSalon() {
+        equipe([.claude]); m.disponibles = [Trouvee(.antigravity, titre: "a"), Trouvee(.ollama, "ministral-3:14b", titre: "m")]
+        m.limites = [Limite(.claude, session: 95, finSession: bientot)]; XCTAssertEqual(m.equipe(id).chef!.ia, .ollama)
+        m.disponibles = [Trouvee(.antigravity, titre: "a")]; XCTAssertEqual(m.equipe(id).chef!.ia, .claude)
+    }
+    func testAttendPuisContinue() async throws {
+        equipe([.claude]); m.limites = [Limite(.claude, session: 95, finSession: Date().addingTimeInterval(1.5))]
+        try m.envoyer("salut", id); try await Task.sleep(for: .milliseconds(500)); XCTAssertEqual(ia.demandes.count, 0)
+        await m.attendreFin(id); XCTAssertEqual(ia.demandes.count, 1)
+    }
+    func testInterrompreLAttenteEtContinuerQuandMeme() async throws {
+        equipe([.claude]); m.limites = [Limite(.claude, session: 95, finSession: bientot)]
+        try m.envoyer("salut", id); try await Task.sleep(for: .milliseconds(200)); m.arreter(id); await m.attendreFin(id); XCTAssertEqual(ia.demandes.count, 0)
+        m.reglages.relais = .rien; try m.envoyer("salut", id); await m.attendreFin(id); XCTAssertEqual(ia.demandes.count, 1)
     }
 }

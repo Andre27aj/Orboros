@@ -102,7 +102,7 @@ struct Touche: ButtonStyle {
 
 /// La signature de l'app : une tranche par IA.
 struct Tranche: View {
-    var membre: Membre, chef = false, activite: Activite, tokens: Int, part: Double, pause: Bool, hauteur: CGFloat = 190, repos = false, souci: String?
+    var membre: Membre, chef = false, activite: Activite, limite: Limite?, pause: Bool, hauteur: CGFloat = 190, repos = false, souci: String?
     var body: some View {
         VStack(spacing: 0) {
             membre.teinte.couleur.frame(height: 6)
@@ -120,15 +120,18 @@ struct Tranche: View {
                         Text(depuis(c.date)).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
-                Jauge(niveau: part, couleur: membre.teinte.couleur, active: activite.actif && !pause).frame(width: 42, height: hauteur)
-                Text(court(tokens)).font(.system(size: 13, weight: .semibold)).monospacedDigit().padding(.bottom, 12)
+                Jauge(niveau: Double(limite?.session ?? 0) / 100, couleur: membre.teinte.couleur, active: activite.actif && !pause).frame(width: 42, height: hauteur)
+                VStack(spacing: 1) {
+                    Text(limite?.session.map { "\($0) %" } ?? (membre.ia == .ollama ? "Illimité" : "–")).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                    Text(limite?.session == nil ? (membre.ia == .ollama ? "sur ton Mac" : "non connu") : "de session").font(.system(size: 10)).foregroundStyle(.secondary)
+                }.padding(.bottom, 12)
             }.frame(maxWidth: .infinity)
         }
         .background(membre.teinte.surface).clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(membre.teinte.couleur.opacity(activite.actif ? 1 : 0.45), lineWidth: 1.5) }
         .overlay(alignment: .topTrailing) { if chef { Couronne().padding(.top, 11).padding(.trailing, 6) } }
         .opacity(repos ? 0.45 : 1)
-        .help(souci ?? aide).accessibilityElement(children: .ignore).accessibilityLabel("\(membre.nom), \(membre.nomModele), \(etat), \(court(tokens)) tokens")
+        .help(souci ?? aide).accessibilityElement(children: .ignore).accessibilityLabel("\(membre.nom), \(membre.nomModele), \(etat), \(limite?.session.map { "\($0) % de la session utilisés" } ?? "limite non connue")")
     }
     private var etat: String {
         if repos { return "Au repos" }

@@ -3,7 +3,7 @@
 # scripts/build.sh public : version à télécharger (Apple Silicon et Intel, signature anonyme) dans dist/public/.
 set -euo pipefail
 cd "${0:A:h}/.."
-VERSION=0.9.0
+VERSION=0.10.0
 MODE=${1:-local}
 if [[ $MODE == public ]]; then
   # Aucun chemin personnel dans le programme publié.
@@ -33,6 +33,8 @@ cat > "$A/Contents/Info.plist" <<P
 <key>CFBundleIconFile</key><string>Orboros</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>$VERSION</string><key>CFBundleVersion</key><string>1</string>
 <key>CFBundleDevelopmentRegion</key><string>fr</string><key>LSMinimumSystemVersion</key><string>14.0</string><key>NSHighResolutionCapable</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Pour fermer les pages Gemini que l'équipe a ouvertes dans Chrome.</string>
+<key>NSMicrophoneUsageDescription</key><string>Pour dicter tes messages à l'équipe.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Pour écrire ce que tu dictes. Sur ton Mac quand c'est possible.</string>
 <key>NSDownloadsFolderUsageDescription</key><string>Pour récupérer les images créées par Gemini.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

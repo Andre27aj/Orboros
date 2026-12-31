@@ -4,6 +4,7 @@ import OrborosCore
 struct Salon: View {
     @EnvironmentObject var m: Moteur
     let id: UUID
+    @StateObject private var dictee = Dictee()
     @State private var texte = ""
     @State private var panneau = true
     @State private var aRefaire: Tache?
@@ -41,6 +42,8 @@ struct Salon: View {
             Button { panneau.toggle() } label: { Label("Console", systemImage: "slider.vertical.3") }.help("Afficher ou masquer la console")
         }
         .onAppear { saisie = true }
+        .onDisappear { dictee.arreter() }
+        .alert("Dictée", isPresented: .init(get: { dictee.erreur != nil }, set: { if !$0 { dictee.erreur = nil } })) { Button("OK") {} } message: { Text(dictee.erreur ?? "") }
         .task { if !marche { await m.actualiserChangements(id) } }
         .sheet(item: $apercu) { Apercu(livre: $0) }
         .sheet(isPresented: $relire) { VueChangements(id: id, changements).environmentObject(m) }
@@ -124,6 +127,9 @@ struct Salon: View {
                     Button { m.arreter(id) } label: { Label("Interrompre", systemImage: "stop.fill") }.buttonStyle(Touche(couleur: teinte(0xC0281F, 0xC93A30)))
                         .keyboardShortcut(".", modifiers: .command).help("Tout arrêter maintenant (⌘.)")
                 }
+                Button { dictee.basculer($texte) } label: { Image(systemName: dictee.active ? "mic.fill" : "mic").font(.system(size: 16, weight: .medium)).symbolEffect(.pulse, isActive: dictee.active).frame(width: 34, height: 38).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).foregroundStyle(dictee.active ? EtatTache.echec.couleur : .secondary).keyboardShortcut("d", modifiers: [.command, .shift])
+                    .help(dictee.active ? "Arrêter la dictée (⇧⌘D)" : "Dicter ton message (⇧⌘D)").accessibilityLabel(dictee.active ? "Arrêter la dictée" : "Dicter")
                 Button("Envoyer", action: envoyer).buttonStyle(Touche(couleur: Teinte.bleu.couleur)).disabled(vierge)
             }.padding(16)
         }.frame(minWidth: 380)
@@ -166,7 +172,7 @@ struct Salon: View {
         texte = texte[..<i] + "@\(x.nom) "; saisie = true
     }
     private var vierge: Bool { joints.isEmpty && texte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private func envoyer() { 
+    private func envoyer() { dictee.arreter(); 
         guard !vierge else { return }
         do { try m.envoyer(texte.trimmingCharacters(in: .whitespacesAndNewlines), id, fichiers: joints); texte = ""; joints = [] }
         catch { erreur = error.localizedDescription }
@@ -313,12 +319,10 @@ struct Panneau: View {
     var montrer: (String) -> Void
     var relire: () -> Void = {}
     @State private var ouvert: UUID?
+    @State private var retour: Retour?
     var body: some View {
         let taches = m.projet(id)?.taches ?? []
-        let conso = Dictionary(grouping: m.usages.filter { $0.projet == id }, by: \.qui.id).mapValues { $0.reduce(0) { $0 + $1.total } }
         let e = m.equipeComplete(id), l = e.membres, chef = m.equipe(id).chef?.id, marche = m.enMarche.contains(id)
-        // Le pilotage de Chrome est à part : ici, chaque jauge montre le travail du membre lui-même.
-        let total = max(1, l.reduce(0) { $0 + (conso[$1.id] ?? 0) })
         let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: l.count <= 4 ? max(1, l.count) : l.count <= 6 ? 3 : 4)
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
@@ -329,11 +333,12 @@ struct Panneau: View {
                     .disabled(m.enMarche.contains(id)).help(m.enMarche.contains(id) ? "Attends la fin du travail pour changer d'équipe" : "L'équipe de ce salon")
                 LazyVGrid(columns: cols, spacing: 8) {
                     ForEach(l) { a in
-                        Button { ouvert = a.id } label: { Tranche(membre: a, chef: a.id == chef, activite: m.activite(a.id, id), tokens: conso[a.id] ?? 0, part: Double(conso[a.id] ?? 0) / Double(total), pause: m.enPause.contains(id), hauteur: l.count > 4 ? 96 : 190, repos: m.auRepos(a.id, id), souci: cat.souci(a, m.reglages.services)) }
+                        Button { ouvert = a.id } label: { Tranche(membre: a, chef: a.id == chef, activite: m.activite(a.id, id), limite: a.limite(cat.limites), pause: m.enPause.contains(id), hauteur: l.count > 4 ? 96 : 190, repos: m.auRepos(a.id, id), souci: cat.souci(a, m.reglages.services)) }
                             .buttonStyle(.plain)
                             .popover(isPresented: .init(get: { ouvert == a.id }, set: { if !$0, ouvert == a.id { ouvert = nil } }), arrowEdge: .leading) { ReglageMembre(id: id, membre: a.id).environmentObject(m).environmentObject(cat) }
                     }
                 }
+                LimitesCourtes(limites: cat.limites.filter { x in l.contains { $0.limite(cat.limites) == x } }, alerte: m.reglages.alerteSession)
                 HStack {
                     Menu {
                         let l = Detection.manquantes(cat.trouvees, dans: e).filter { $0.souci == nil }
@@ -358,6 +363,21 @@ struct Panneau: View {
                         Button(n == 0 ? "Aucun changement à relire" : "Relire \(n) fichier\(n > 1 ? "s" : "")", action: relire).disabled(n == 0)
                         if let a = p.applications?.last { Button("Annuler les \(a.faits.count) derniers fichiers appliqués") { m.annulerApplication(id) }.disabled(marche).help("Remet ton dossier comme il était avant") }
                     }
+                }
+                if let l = m.projet(id)?.retours, !l.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Revenir en arrière").font(.system(size: 14, weight: .semibold))
+                        ForEach(l.reversed()) { r in
+                            HStack(alignment: .firstTextBaseline) {
+                                VStack(alignment: .leading, spacing: 1) { Text(r.commande).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.tail); Text(r.date.formatted(.dateTime.day().month().hour().minute().locale(Locale(identifier: "fr_FR")))).font(.system(size: 11)).foregroundStyle(.secondary) }.help(r.commande)
+                                Spacer()
+                                Button("Avant") { retour = r }.disabled(marche).help("Remet le dossier comme il était avant cette commande")
+                            }
+                        }
+                    }
+                    .confirmationDialog("Remettre le dossier comme avant « \(String(retour?.commande.prefix(80) ?? "")) » ?", isPresented: .init(get: { retour != nil }, set: { if !$0 { retour = nil } })) {
+                        Button("Revenir en arrière", role: .destructive) { if let r = retour { m.revenir(r.id, id) } }
+                    } message: { Text("Tout ce qui a changé depuis dans ce dossier est retiré, même tes propres modifications. L'état actuel est gardé dans cette liste. Ce qui est en ligne ne change pas.") }
                 }
                 let f = m.projet(id)?.source == nil ? m.fichiers(id) : []
                 if !f.isEmpty {

@@ -23,12 +23,12 @@ public enum Outils {
 final class Processus: @unchecked Sendable {
     private let p = Process()
     private let verrou = NSLock()
-    private var annule = false, tropLong = false
+    private var annule = false, tropLong = false, groupe = false
 
-    static func lancer(_ nom: String, _ args: [String], entree: String, dossier: String, delai: Double, variables: [String: String] = [:]) async throws -> (code: Int32, sortie: Data, erreurs: String) {
+    static func lancer(_ nom: String, _ args: [String], entree: String, dossier: String, delai: Double, variables: [String: String] = [:], groupe: Bool = false) async throws -> (code: Int32, sortie: Data, erreurs: String) {
         guard let chemin = Outils.chemin(nom) else { throw Erreur.introuvable(nom) }
         try Task.checkCancellation()
-        let moi = Processus()
+        let moi = Processus(); moi.groupe = groupe
         return try await withTaskCancellationHandler {
             try await moi.executer(nom, chemin, args, entree, dossier, delai, variables)
         } onCancel: { moi.stop(annulation: true) }
@@ -38,8 +38,14 @@ final class Processus: @unchecked Sendable {
         verrou.lock(); defer { verrou.unlock() }
         if annulation { annule = true } else { tropLong = true }
         guard p.isRunning else { return }
-        p.terminate()
         let pid = p.processIdentifier
+        // Chaque programme a son propre groupe : on arrête aussi ce qu'il a lancé.
+        if groupe, pid > 1, getpgid(pid) == pid {
+            kill(-pid, SIGTERM)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { kill(-pid, SIGKILL) }
+            return
+        }
+        p.terminate()
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [p] in if p.isRunning { kill(pid, SIGKILL) } }
     }
 

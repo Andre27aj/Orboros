@@ -3,7 +3,7 @@ import Foundation
 import OrborosCore
 // Essais réels, hors de l'app et de ses vrais salons.
 let a = CommandLine.arguments
-guard a.count > 2 else { print("essai gemini|local|image|mac|maj|onglets|projet|interrompre|equipe-locale|equipe-dev|equipe-fichier \"texte\" [fichiers…]"); exit(2) }
+guard a.count > 2 || a.last == "limites" else { print("essai gemini|local|image|mac|maj|onglets|projet|interrompre|equipe-locale|equipe-dev|equipe-fichier \"texte\" [fichiers…]"); exit(2) }
 let base = FileManager.default.temporaryDirectory.appendingPathComponent("equipe-essai-\(UUID().uuidString.prefix(6))")
 let ia = VraiesIA()
 do {
@@ -36,6 +36,16 @@ do {
         let id = try await m.creer("Essai"); try await m.envoyer("@Claude " + a[3], id); await m.attendreFin(id)
         for y in await m.projet(id)!.messages.dropFirst() { print("[\(y.nomAuteur)] \(y.texte.coupe(700))") }
         for u in await m.usages { print(u.motif, u.total, String(format: "%.1fs", u.duree), u.ok) }
+    case "limites": for l in await Limites.lire() { print(l.nom, "session", l.session ?? -1, l.finSession.map { "\($0)" } ?? "-", "semaine", l.semaine ?? -1, l.finSemaine.map { "\($0)" } ?? "-") }
+    case "commande":
+        // essai commande <vrai dossier d'essai> "demande" : accepte tout, à lancer seulement sur un dossier jetable.
+        var x = Trouvee(.claude, titre: "Claude").membre; x.modele = "haiku"
+        let m = await Moteur(stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
+        await MainActor.run { [x] in m.equipes = [Equipe(nom: "T", membres: [x])] }
+        let id = try await m.creerDepuis(URL(fileURLWithPath: a[2]), "Essai"); try await m.envoyer(a[3], id)
+        let veille = Task { @MainActor in while !Task.isCancelled { for c in m.accords { print("DEMANDÉ", c.commande, "|", c.raison, "|", Terminal.alertes(c.commande)); m.repondre(c.id, true) }; try? await Task.sleep(for: .milliseconds(100)) } }
+        await m.attendreFin(id); veille.cancel()
+        for y in await m.projet(id)!.messages.dropFirst() { print("[\(y.nomAuteur)] \(y.texte.coupe(500))") }
     case "envoi":
         // essai envoi "demande" : prépare un vrai envoi, l'affiche et le refuse toujours. Rien ne part.
         var x = Trouvee(.claude, titre: "Claude").membre; x.modele = "haiku"; x.ecritures = [.github, .drive]

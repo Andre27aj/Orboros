@@ -15,6 +15,16 @@ final class Catalogue: ObservableObject {
     /// nil tant qu'on n'a pas vérifié.
     @Published var connexions: Set<Connexion>?
     @Published var claudeConnecte: Bool?
+    /// Ce que les abonnements annoncent eux-mêmes.
+    @Published var limites: [Limite] = []
+    private var limitesLe = Date.distantPast
+    func lireLimites() async {
+        guard Date().timeIntervalSince(limitesLe) > 30 else { return }
+        limitesLe = Date()
+        let l = await Limites.lire()
+        // Un compteur illisible un instant ne doit pas faire disparaître le dernier connu.
+        limites = l + limites.filter { x in !l.contains { $0.source == x.source } && (x.finSession ?? .distantPast) > Date() }
+    }
     func verifierClaude() async { claudeConnecte = claude ? await GitHub.claudeConnecte() : nil }
     private var verifieLe = Date.distantPast
     func verifier() async {
