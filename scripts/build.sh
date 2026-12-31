@@ -3,7 +3,7 @@
 # scripts/build.sh public : version à télécharger (Apple Silicon et Intel, signature anonyme) dans dist/public/.
 set -euo pipefail
 cd "${0:A:h}/.."
-VERSION=0.3.0
+VERSION=0.4.0
 MODE=${1:-local}
 if [[ $MODE == public ]]; then
   # Aucun chemin personnel dans le programme publié.
@@ -36,4 +36,4 @@ cat > "$A/Contents/Info.plist" <<P
 </dict></plist>
 P
 codesign --force --sign "${ID:--}" "$A"
-if [[ $MODE == public ]]; then ditto -c -k --norsrc --noextattr --keepParent "$A" dist/public/Orboros.zip; echo "OK dist/public/Orboros.zip"; else echo "OK $A"; fi
+if [[ $MODE == public ]]; then ditto -c -k --norsrc --noextattr --keepParent "$A" dist/public/Orboros.zip; swift scripts/signer.swift dist/public/Orboros.zip; echo "OK dist/public/Orboros.zip et sa signature (.sig) : publier les deux"; else echo "OK $A"; fi

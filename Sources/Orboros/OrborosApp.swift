@@ -4,13 +4,17 @@ import OrborosCore
 struct OrborosApp: App {
     @StateObject private var m = Moteur()
     @StateObject private var cat = Catalogue()
+    @StateObject private var maj = Majeur()
     var body: some Scene {
         Window("Orboros", id: "principale") {
-            Racine().environmentObject(m).environmentObject(cat).frame(minWidth: 980, minHeight: 560)
+            Racine().environmentObject(m).environmentObject(cat).environmentObject(maj).frame(minWidth: 980, minHeight: 560)
+                .task { await maj.surveiller() }
+                // Essai de bout en bout : redémarre dès qu'une version est prête.
+                .onChange(of: maj.etat) { if case .prete = maj.etat, Majeur.essai != nil { maj.redemarrer(m) } }
         }
         .defaultSize(width: 1320, height: 820)
         .commands { CommandGroup(replacing: .newItem) { Button("Nouveau salon") { NotificationCenter.default.post(name: .nouveauSalon, object: nil) }.keyboardShortcut("n"); Button("Renommer le salon…") { NotificationCenter.default.post(name: .renommerSalon, object: nil) }.keyboardShortcut("r") } }
-        Settings { VueReglages().environmentObject(m).environmentObject(cat) }
+        Settings { VueReglages().environmentObject(m).environmentObject(cat).environmentObject(maj) }
     }
 }
 
@@ -56,7 +60,10 @@ struct Racine: View {
             .scrollContentBackground(.hidden).background(Console.rail)
             .navigationSplitViewColumnWidth(min: 180, ideal: 210)
             .safeAreaInset(edge: .bottom) {
-                Button { creation = true } label: { Label("Nouveau salon", systemImage: "plus").frame(maxWidth: .infinity) }.controlSize(.large).padding(12)
+                VStack(spacing: 10) {
+                    BandeauMaj()
+                    Button { creation = true } label: { Label("Nouveau salon", systemImage: "plus").frame(maxWidth: .infinity) }.controlSize(.large)
+                }.padding(12)
             }
         } detail: {
             switch ecran {
@@ -150,6 +157,7 @@ struct VueReglages: View {
             } header: { Text("Services en ligne") } footer: {
                 Text("N'importe quel service au format OpenAI. Tes clés restent dans le trousseau de ton Mac. Attention : ces services facturent chaque appel sur ton compte.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             }
+            SectionMaj()
             Section("Projets") {
                 LabeledContent("Dossier des nouveaux projets") { HStack { Text(m.reglages.dossierProjets).lineLimit(1).truncationMode(.middle); Button("Choisir…", action: choisir) } }
             }

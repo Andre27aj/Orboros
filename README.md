@@ -33,6 +33,8 @@ L'app n'est pas signée par un compte développeur Apple payant, donc macOS la b
 1. ouvre le `.zip`, glisse **Orboros** dans Applications et ouvre-la ;
 2. dans **Réglages Système › Confidentialité et sécurité**, clique sur **Ouvrir quand même**.
 
+Ensuite, Orboros se met à jour toute seule : elle télécharge la nouvelle version depuis GitHub, vérifie sa signature et l'installe quand tu la quittes, ou tout de suite avec **Redémarrer**. macOS peut alors te redemander l'accès à Chrome ou à tes clés.
+
 Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ça lui sert à fermer les pages Gemini qu'elle a ouvertes ; celles ouvertes avant la demande restent.
 
 ## Bon à savoir

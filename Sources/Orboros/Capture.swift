@@ -22,7 +22,7 @@ enum Capture {
         }
         for s in [false, true] { image(VueEquipes().environmentObject(m).environmentObject(cat), 1060, 820, s, sortie.appendingPathComponent("equipes-\(s ? "sombre" : "clair").png")) }
         image(Accueil {}.environmentObject(m), 800, 500, false, sortie.appendingPathComponent("accueil.png"))
-        image(VueReglages().environmentObject(m).environmentObject(cat), 560, 560, false, sortie.appendingPathComponent("reglages.png"))
+        image(VueReglages().environmentObject(m).environmentObject(cat).environmentObject(Majeur()), 560, 640, false, sortie.appendingPathComponent("reglages.png"))
     }
     private static func image<V: View>(_ v: V, _ l: CGFloat, _ h: CGFloat, _ sombre: Bool, _ u: URL) {
         let w = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: l, height: h), styleMask: [.titled], backing: .buffered, defer: false)

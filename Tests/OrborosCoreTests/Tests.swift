@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import XCTest
 @testable import OrborosCore
 
@@ -289,5 +290,53 @@ final class LectureTests: XCTestCase {
     func testProcessusDelaiEtGrosseSortie() async throws {
         let r = try await Processus.lancer("cat", [], entree: String(repeating: "a", count: 300_000), dossier: "/", delai: 10); XCTAssertEqual(r.sortie.count, 300_000)
         do { _ = try await Processus.lancer("sleep", ["20"], entree: "", dossier: "/", delai: 0.5); XCTFail() } catch { XCTAssertEqual(error as? Erreur, .delai("Sleep")) }
+    }
+}
+
+final class MiseAJourTests: XCTestCase {
+    var d: URL!; let k = Curve25519.Signing.PrivateKey()
+    override func setUpWithError() throws { d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath(); try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+    override func tearDown() { try? FileManager.default.removeItem(at: d) }
+    func lancer(_ p: String, _ a: String...) throws { let x = Process(); x.executableURL = URL(fileURLWithPath: p); x.arguments = a; x.standardError = FileHandle.nullDevice; try x.run(); x.waitUntilExit(); XCTAssertEqual(x.terminationStatus, 0) }
+    func app(_ ou: String, _ version: String, id: String = "test.orboros") throws -> URL {
+        let u = d.appendingPathComponent(ou + "/Orboros.app"), c = u.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: c.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: "/usr/bin/true", toPath: c.appendingPathComponent("MacOS/Orboros").path)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": id, "CFBundleShortVersionString": version, "CFBundleExecutable": "Orboros", "CFBundlePackageType": "APPL"], format: .xml, options: 0).write(to: c.appendingPathComponent("Info.plist"))
+        try lancer("/usr/bin/codesign", "--force", "--sign", "-", u.path)
+        return u
+    }
+    /// Publie une fausse version et rend l'outil de mise à jour d'une app en 0.4.0.
+    func publier(annonce: String, contenu: String? = nil, id: String = "test.orboros", cle: Curve25519.Signing.PrivateKey? = nil, sig: Bool = true) throws -> MiseAJour {
+        let zip = d.appendingPathComponent("Orboros.zip"), s = d.appendingPathComponent("Orboros.zip.sig")
+        try lancer("/usr/bin/ditto", "-c", "-k", "--norsrc", "--keepParent", try app("neuve", contenu ?? annonce, id: id).path, zip.path)
+        try Data((cle ?? k).signature(for: Data(contentsOf: zip)).base64EncodedString().utf8).write(to: s)
+        let l = [["name": "Orboros.zip", "browser_download_url": zip.absoluteString]] + (sig ? [["name": "Orboros.zip.sig", "browser_download_url": s.absoluteString]] : [])
+        let j = d.appendingPathComponent("latest.json"); try JSONSerialization.data(withJSONObject: ["tag_name": "v" + annonce, "assets": l]).write(to: j)
+        return MiseAJour(app: try app("ici", "0.4.0"), source: j, cle: k.publicKey.rawRepresentation.base64EncodedString())
+    }
+    func refus(_ m: MiseAJour, _ mot: String, ligne: UInt = #line) async {
+        do { _ = try await m.chercher(); XCTFail("aurait dû refuser", line: ligne) } catch { XCTAssertTrue(error.localizedDescription.contains(mot), error.localizedDescription, line: ligne) }
+        XCTAssertEqual(MiseAJour.info(m.app)?.version, "0.4.0", line: ligne)
+    }
+    func testInstalleLaNouvelleVersion() async throws {
+        let m = try publier(annonce: "0.10.0"); let trouvee = try await m.chercher(); let p = try XCTUnwrap(trouvee)
+        XCTAssertEqual(MiseAJour.info(m.app)?.version, "0.4.0", "rien ne change avant l'installation")
+        try m.installer(p)
+        XCTAssertEqual(MiseAJour.info(m.app)?.version, "0.10.0"); XCTAssertTrue(MiseAJour.intacte(m.app)); XCTAssertFalse(FileManager.default.fileExists(atPath: p.dossier.path))
+    }
+    func testDejaAJour() async throws { for v in ["0.4.0", "0.3.9"] { try? FileManager.default.removeItem(at: d); try setUpWithError(); let p = try await publier(annonce: v).chercher(); XCTAssertNil(p) } }
+    func testMauvaiseCle() async throws { await refus(try publier(annonce: "0.5.0", cle: .init()), "signature") }
+    func testSansSignature() async throws { await refus(try publier(annonce: "0.5.0", sig: false), "complète") }
+    func testAncienneVersionRejouee() async throws { await refus(try publier(annonce: "0.5.0", contenu: "0.2.0"), "abîmée") }
+    func testAutreApp() async throws { await refus(try publier(annonce: "0.5.0", id: "autre.app"), "abîmée") }
+    func testModifieeApresTelechargement() async throws {
+        let m = try publier(annonce: "0.5.0"); let trouvee = try await m.chercher(); let p = try XCTUnwrap(trouvee)
+        try Data("x".utf8).write(to: p.app.appendingPathComponent("Contents/MacOS/Orboros"))
+        XCTAssertThrowsError(try m.installer(p)); XCTAssertEqual(MiseAJour.info(m.app)?.version, "0.4.0")
+    }
+    func testVersions() {
+        XCTAssertTrue(MiseAJour.plusRecente("0.10.0", que: "0.9.9")); XCTAssertTrue(MiseAJour.plusRecente("1.0", que: "0.9.9")); XCTAssertFalse(MiseAJour.plusRecente("1.0", que: "1.0.0")); XCTAssertFalse(MiseAJour.plusRecente("beta", que: "0.1")); XCTAssertFalse(MiseAJour.plusRecente("", que: "0.1"))
+        XCTAssertEqual(Data(base64Encoded: MiseAJour.clePublique)?.count, 32)
     }
 }
