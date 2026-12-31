@@ -3,7 +3,7 @@
 # scripts/build.sh public : version à télécharger (Apple Silicon et Intel, signature anonyme) dans dist/public/.
 set -euo pipefail
 cd "${0:A:h}/.."
-VERSION=0.6.1
+VERSION=0.6.2
 MODE=${1:-local}
 if [[ $MODE == public ]]; then
   # Aucun chemin personnel dans le programme publié.
