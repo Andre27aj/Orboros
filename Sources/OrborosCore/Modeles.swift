@@ -30,6 +30,10 @@ public struct Tache: Codable, Identifiable, Equatable, Sendable {
     public var fichier: String?
     public var essais = 0
     public var renvois = 0
+    /// Demandée à un seul membre avec @ : pas de relecture ni de directeur artistique.
+    public var direct: Bool?
+    /// La commande acceptée par le patron pour vérifier cette tâche.
+    public var test: String?
     public var debut: Date?
     public var fin: Date?
     public init(titre: String, consigne: String, responsable: Carte, genre: Genre) {
@@ -47,8 +51,10 @@ public struct Message: Codable, Identifiable, Equatable, Sendable {
     public var tache: UUID?
     /// Fichiers donnés par le patron, relatifs au dossier du projet.
     public var fichiers: [String]?
-    public init(_ auteur: Auteur, _ texte: String, image: String? = nil, tache: UUID? = nil, fichiers: [String]? = nil) {
-        self.auteur = auteur; self.texte = texte; self.image = image; self.tache = tache; self.fichiers = fichiers
+    /// Fichiers produits par l'équipe, relatifs au dossier du projet.
+    public var livres: [String]?
+    public init(_ auteur: Auteur, _ texte: String, image: String? = nil, tache: UUID? = nil, fichiers: [String]? = nil, livres: [String]? = nil) {
+        self.auteur = auteur; self.texte = texte; self.image = image; self.tache = tache; self.fichiers = fichiers; self.livres = livres
     }
     public var nomAuteur: String {
         switch auteur { case .moi: "Patron"; case .systeme: "Info"; case .agent(let a): a.nom }
@@ -73,7 +79,29 @@ public struct Projet: Codable, Identifiable, Equatable, Sendable {
     public var surMesure: Equipe?
     /// Membres au repos dans ce salon.
     public var repos: Set<UUID>?
+    /// Le patron a choisi « Toujours dans ce salon » pour les tests.
+    public var testsAcceptes: Bool?
     public init(nom: String, dossier: String, equipe: UUID? = nil) { self.nom = nom; self.dossier = dossier; self.equipe = equipe }
+}
+
+/// Un goût ou une règle du patron, valable dans tous les salons.
+public struct Souvenir: Codable, Identifiable, Equatable, Sendable {
+    public var id = UUID()
+    public var date = Date()
+    public var texte: String
+    /// Le salon où il a été retenu ; nil si le patron l'a écrit lui-même.
+    public var salon: String?
+    public init(_ texte: String, salon: String? = nil) { self.texte = texte; self.salon = salon }
+}
+
+/// Une commande de test qui attend l'accord du patron.
+public struct Accord: Identifiable, Equatable, Sendable {
+    public var id = UUID()
+    public var projet: UUID
+    public var titre: String
+    public var commande: String
+    public var raison: String
+    public init(projet: UUID, titre: String, commande: String, raison: String) { self.projet = projet; self.titre = titre; self.commande = commande; self.raison = raison }
 }
 
 /// Un appel à une IA, tel qu'il est compté dans le dashboard.
@@ -105,6 +133,8 @@ public struct Reglages: Codable, Equatable, Sendable {
     public var dossierProjets = "~/Orboros"
     public var appelsMax = 40
     public var alerteTokensJour = 10_000_000
+    /// Proposer de lancer le code produit, dans un espace isolé.
+    public var proposerTests = true
     public init() {}
     /// Un réglage absent garde sa valeur par défaut : une nouvelle version ne remet pas tout à zéro.
     public init(from d: Decoder) throws {
@@ -112,6 +142,7 @@ public struct Reglages: Codable, Equatable, Sendable {
         services = try c.decodeIfPresent([Service].self, forKey: .services) ?? services
         dossierProjets = try c.decodeIfPresent(String.self, forKey: .dossierProjets) ?? dossierProjets
         appelsMax = try c.decodeIfPresent(Int.self, forKey: .appelsMax) ?? appelsMax
+        proposerTests = try c.decodeIfPresent(Bool.self, forKey: .proposerTests) ?? proposerTests
         alerteTokensJour = try c.decodeIfPresent(Int.self, forKey: .alerteTokensJour) ?? alerteTokensJour
     }
 }

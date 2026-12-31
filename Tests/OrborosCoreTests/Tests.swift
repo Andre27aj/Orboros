@@ -11,6 +11,7 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
     var avis = [#"{"ok":true,"remarque":"bien"}"#]
     var discussions: [String?] = []
     var piecesImage: [[String]] = []
+    var geste = #"{"message":"salut","action":"repondre"}"#, retenir = "[]"
     var geminiEnPanne = false, lent = false
     func note(_ s: String) { v.withLock { journal.append(s) } }
     var fichiers = #"[{"chemin":"src/a.js","contenu":"1"},{"chemin":"../dehors.txt","contenu":"x"}]"#
@@ -28,8 +29,10 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
             }
             note(d.acces == .ecriture ? "ecrit:\(d.membre.nom)" : d.membre.nom); return Reponse(texte: "fait", usages: [u])
         }
+        if s.contains("\"action\"") { note("direct:\(d.membre.nom)"); return j(geste) }
+        if s.contains("commande") { note("commande"); return j(#"{"commande":"node src/a.js","raison":"démarre"}"#) }
         if s.contains("contenu") { note("fichiers:\(d.membre.nom)"); return j(#"{"message":"ok","fichiers":\#(fichiers)}"#) }
-        if s.contains("\"discussion\"") { note("tri"); return j(#"{"message":"idée","genre":"\#(genre)"}"#) }
+        if s.contains("\"discussion\"") { note("tri"); return j(#"{"message":"idée","genre":"\#(genre)","retenir":\#(retenir)}"#) }
         if s.contains("taches") { note("plan"); return j(plan) }
         if s.contains("remarque") { note("avis:\(d.membre.nom)"); return j(v.withLock { avis.count > 1 ? avis.removeFirst() : avis[0] }) }
         if s.contains("prompt") { note("prompt:\(d.membre.nom)"); return j(#"{"message":"go","prompt":"un tacos"}"#) }
@@ -45,11 +48,12 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
 
 @MainActor
 final class MoteurTests: XCTestCase {
-    var ia: FausseIA!, m: Moteur!, id: UUID!, tmp: URL!
+    var ia: FausseIA!, m: Moteur!, id: UUID!, tmp: URL!, prevenus: [String] = []
     override func setUp() async throws {
         tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         ia = FausseIA(); m = Moteur(ia: ia, stock: Stockage(racine: tmp.appendingPathComponent("a"), projets: tmp.appendingPathComponent("p")))
-        m.equipes = [.polyvalente(ollama: ["ministral-3:14b"])]
+        m.equipes = [.polyvalente(ollama: ["ministral-3:14b"])]; m.reglages.proposerTests = false
+        m.prevenir = { [unowned self] _, t, _ in prevenus.append(t) }
         id = try m.creer("Été à Paris")
     }
     override func tearDown() async throws { try? FileManager.default.removeItem(at: tmp) }
@@ -196,6 +200,45 @@ final class MoteurTests: XCTestCase {
         let t = Date(); m.arreter(id); await m.attendreFin(id)
         XCTAssertLessThan(Date().timeIntervalSince(t), 2); XCTAssertTrue(m.enMarche.isEmpty); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "Travail arrêté.")
         ia.lent = false; ia.genre = "discussion"; await lancer(); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "idée")
+    }
+    func testMention() async throws {
+        await lancer("@mistral résume ça, écris à a@claude.fr"); XCTAssertEqual(ia.journal, ["Mistral"], "lui seul, et l'adresse e-mail n'appelle personne")
+        ia.journal = []; await lancer("@Directeur artistique, @claude ?"); XCTAssertEqual(ia.journal, ["Directeur artistique", "direct:Claude"])
+        ia.journal = []; ia.geste = #"{"message":"ok","action":"image","titre":"Épée","consigne":"une épée"}"#
+        await lancer("@Gemini fais une épée"); XCTAssertEqual(ia.journal, ["direct:Gemini", "image"]); XCTAssertEqual(m.projet(id)!.taches[0].etat, .aValider); XCTAssertEqual(prevenus.last, "Image à valider")
+        m.reposer(m.equipe(id).membres[3].id, true, id); ia.journal = []; await lancer("@Mistral ?"); XCTAssertEqual(ia.journal, []); XCTAssertTrue(m.projet(id)!.messages.last!.texte.contains("repos"))
+        XCTAssertTrue(Moteur.mentions("@Claudette @inconnu", m.equipe(id)).isEmpty)
+    }
+    func testMemoire() async throws {
+        ia.genre = "discussion"; ia.retenir = #"["Toujours en français","toujours en francais"]"#; await lancer()
+        XCTAssertEqual(m.souvenirs.map(\.texte), ["Toujours en français"]); XCTAssertEqual(m.stock.souvenirs(), m.souvenirs)
+        ia.retenir = "[]"; let autre = try m.creer("Autre"); try m.envoyer("go", autre); await m.attendreFin(autre)
+        XCTAssertTrue(ia.demandes.last!.systeme.contains("Toujours en français")); XCTAssertEqual(prevenus.last, "Claude t'a répondu")
+        m.souvenirs = []; await lancer(); XCTAssertFalse(ia.demandes.last!.systeme.contains("Toujours en français"))
+        XCTAssertLessThan(Moteur.memoire((0..<100).map { Souvenir("\($0)" + String(repeating: "x", count: 290)) }).count, 4200)
+    }
+    /// Une équipe dont le chef rend des fichiers par l'app.
+    func preparerCode(_ codes: [Int32]) {
+        m.reglages.proposerTests = true
+        var e = Equipe.locale(ollama: ["ministral-3:14b"])!; e.membres[1].talents = [.relecture]; m.equipes = [e]
+        ia.plan = #"{"message":"ok","taches":[{"titre":"Coder","consigne":"c","responsable":"Chef","genre":"fichiers"}]}"#
+        let l = Suite(codes); m.lanceur = { _, _ in Essai(code: l.suivant(), sortie: "boum") }
+    }
+    func attendreAccord() async throws { for _ in 0..<200 where m.accords.isEmpty { try await Task.sleep(for: .milliseconds(10)) }; XCTAssertEqual(m.accords.count, 1) }
+    func testCodeCorrigeApresEchec() async throws {
+        preparerCode([1, 0]); try m.envoyer("go", id); try await attendreAccord()
+        XCTAssertEqual(m.accords[0].commande, "node src/a.js"); XCTAssertEqual(prevenus, ["Ton accord est demandé"]); XCTAssertFalse(m.projet(id)!.messages.contains { $0.texte.hasPrefix("Test «") }, "rien n'est lancé sans accord")
+        m.repondre(m.accords[0].id, true); await m.attendreFin(id)
+        XCTAssertEqual(ia.journal.filter { $0 == "fichiers:Chef" }.count, 2); XCTAssertTrue(m.projet(id)!.taches[0].resultat.contains("réussi")); XCTAssertEqual(m.projet(id)!.taches[0].etat, .finie)
+        XCTAssertEqual(m.projet(id)!.messages.first { $0.livres != nil }?.livres, ["src/a.js"]); XCTAssertEqual(prevenus.last, "L'équipe a fini")
+    }
+    func testAccordRefuseToujoursEtInterrompu() async throws {
+        preparerCode([0]); try m.envoyer("go", id); try await attendreAccord(); m.repondre(m.accords[0].id, false); await m.attendreFin(id)
+        XCTAssertTrue(m.projet(id)!.taches[0].resultat.contains("Non testé")); XCTAssertNil(m.projet(id)!.taches[0].test)
+        try m.envoyer("go", id); try await attendreAccord(); m.arreter(id); await m.attendreFin(id); XCTAssertTrue(m.accords.isEmpty); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "Travail arrêté.")
+        ia.fichiers = #"[{"chemin":"b.js","contenu":"1"}]"#; try m.envoyer("go", id); try await attendreAccord(); m.repondre(m.accords[0].id, true, toujours: true); await m.attendreFin(id)
+        ia.fichiers = #"[{"chemin":"c.js","contenu":"1"}]"#; await lancer(); XCTAssertEqual(m.projet(id)!.taches.last!.test, "node src/a.js", "plus de question")
+        ia.fichiers = #"[{"chemin":"index.html","contenu":"1"}]"#; ia.journal = []; await lancer(); XCTAssertFalse(ia.journal.contains("commande"), "rien à lancer")
     }
     func testFichierRefuseNEnvoieRien() {
         XCTAssertThrowsError(try m.envoyer("go", id, fichiers: [fichier("a.txt"), tmp]))
@@ -346,5 +389,40 @@ final class MiseAJourTests: XCTestCase {
     func testVersions() {
         XCTAssertTrue(MiseAJour.plusRecente("0.10.0", que: "0.9.9")); XCTAssertTrue(MiseAJour.plusRecente("1.0", que: "0.9.9")); XCTAssertFalse(MiseAJour.plusRecente("1.0", que: "1.0.0")); XCTAssertFalse(MiseAJour.plusRecente("beta", que: "0.1")); XCTAssertFalse(MiseAJour.plusRecente("", que: "0.1"))
         XCTAssertEqual(Data(base64Encoded: MiseAJour.clePublique)?.count, 32)
+    }
+}
+
+final class Suite: @unchecked Sendable { let v = NSLock(); var l: [Int32]; init(_ l: [Int32]) { self.l = l }; func suivant() -> Int32 { v.withLock { l.count > 1 ? l.removeFirst() : l[0] } } }
+
+/// Le vrai espace isolé.
+final class BacTests: XCTestCase {
+    var d: URL!
+    override func setUpWithError() throws { d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); try Data("print('salut')".utf8).write(to: d.appendingPathComponent("a.py")) }
+    override func tearDown() { try? FileManager.default.removeItem(at: d) }
+    func testMarcheSurUneCopie() async throws {
+        let e = try await BacASable.lancer("cat a.py > b.txt && rm a.py && cat b.txt && ls", dossier: d.path)
+        XCTAssertTrue(e.ok, e.sortie); XCTAssertTrue(e.sortie.contains("salut")); XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: d.path), ["a.py"], "l'original n'est pas touché")
+        let r = try await BacASable.lancer("exit 3", dossier: d.path); XCTAssertEqual(r.code, 3); XCTAssertFalse(r.ok)
+    }
+    func testOutils() async throws {
+        for (o, c) in [("python3", "python3 a.py"), ("node", "node -e 'console.log(\"salut\")'")] where BacASable.outils.contains(o) { let e = try await BacASable.lancer(c, dossier: d.path); XCTAssertEqual(e.sortie, "salut"); XCTAssertTrue(e.ok) }
+    }
+    func testRienNeSort() async throws {
+        let h = NSHomeDirectory(), t = h + "/orboros-essai-\(UUID().uuidString)"
+        for c in ["ls \(h)", "touch \(t)", "touch \(d.path)/x", "curl -sS -m 3 https://example.com", "curl -sS -m 3 http://127.0.0.1:11434/", "open -a Calculator", "osascript -e 'tell application \"Finder\" to get name'", "launchctl list", "security list-keychains"] {
+            let e = try await BacASable.lancer(c, dossier: d.path); XCTAssertFalse(e.ok, "\(c) : \(e.sortie)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: t)); XCTAssertFalse(FileManager.default.fileExists(atPath: d.path + "/x"))
+        setenv("SECRET_ESSAI", "abc", 1); let e = try await BacASable.lancer("env", dossier: d.path); XCTAssertFalse(e.sortie.contains("SECRET_ESSAI"))
+    }
+    func testArretEtMenage() async throws {
+        let m = "3\(Int.random(in: 1000...9999))"
+        let e = try await BacASable.lancer("sleep \(m) & sleep \(m)", dossier: d.path, delai: 1); XCTAssertTrue(e.tropLong); XCTAssertFalse(e.ok)
+        _ = try await BacASable.lancer("sleep \(m) & true", dossier: d.path)
+        let t = Task { try await BacASable.lancer("sleep \(m)", dossier: d.path) }; try await Task.sleep(for: .milliseconds(400)); t.cancel()
+        do { _ = try await t.value; XCTFail() } catch { XCTAssertTrue(error is CancellationError) }
+        try await Task.sleep(for: .milliseconds(300))
+        let p = Process(), o = Pipe(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep"); p.arguments = ["-f", "sleep \(m)"]; p.standardOutput = o; try p.run(); p.waitUntilExit()
+        XCTAssertEqual(String(decoding: o.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "", "rien ne reste derrière")
     }
 }

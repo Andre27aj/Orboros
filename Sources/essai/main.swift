@@ -36,6 +36,9 @@ do {
         print("équipe :", e.membres.map { "\($0.nom) = \($0.ia.rawValue) \($0.modele)" })
         let id = try await m.creer("Essai")
         try await m.envoyer(a[2], id, fichiers: a.dropFirst(3).map { URL(fileURLWithPath: $0) })
+        // Remplace le patron : accepte chaque test proposé.
+        let oui = Task { @MainActor in while !Task.isCancelled { for x in m.accords { print("ACCORD :", x.commande, "|", x.raison); m.repondre(x.id, true) }; try? await Task.sleep(for: .milliseconds(200)) } }
+        defer { oui.cancel() }
         if a[1] == "interrompre" {
             try await Task.sleep(for: .seconds(3)); let t = Date()
             await m.arreter(id); await m.attendreFin(id); print("arrêté en", Date().timeIntervalSince(t), "s")
@@ -46,5 +49,6 @@ do {
         for t in p.taches { print(t.etat.rawValue, t.responsable.nom, t.genre.rawValue, t.titre, t.fichier ?? "") }
         for u in await m.usages { print(u.qui.nom, u.motif, u.modele, u.total, String(format: "%.1fs", u.duree), u.ok) }
         print(p.dossier, await m.fichiers(id))
+        print("mémoire :", await m.souvenirs.map(\.texte))
     }
 } catch { print("ERREUR", error.localizedDescription); exit(1) }

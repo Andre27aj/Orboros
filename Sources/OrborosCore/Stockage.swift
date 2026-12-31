@@ -51,6 +51,9 @@ public struct Stockage: Sendable {
         return l
     }
     public func enregistrer(_ l: [Equipe]) { try? JSONEncoder().encode(l).write(to: fichierEquipes, options: .atomic) }
+    private var fichierMemoire: URL { racine.appendingPathComponent("memoire.json") }
+    public func souvenirs() -> [Souvenir] { (try? JSONDecoder().decode([Souvenir].self, from: Data(contentsOf: fichierMemoire))) ?? [] }
+    public func enregistrer(_ l: [Souvenir]) { try? JSONEncoder().encode(l).write(to: fichierMemoire, options: .atomic) }
     public func reglages() -> Reglages {
         (try? JSONDecoder().decode(Reglages.self, from: Data(contentsOf: racine.appendingPathComponent("reglages.json")))) ?? Reglages()
     }

@@ -18,9 +18,9 @@ struct OrborosApp: App {
     }
 }
 
-extension Notification.Name { static let renommerSalon = Notification.Name("renommerSalon"); static let nouveauSalon = Notification.Name("nouveauSalon") }
+extension Notification.Name { static let ouvrirSalon = Notification.Name("ouvrirSalon"); static let renommerSalon = Notification.Name("renommerSalon"); static let nouveauSalon = Notification.Name("nouveauSalon") }
 
-enum Ecran: Hashable { case dashboard, equipes, salon(UUID) }
+enum Ecran: Hashable { case dashboard, equipes, memoire, salon(UUID) }
 
 struct Racine: View {
     @EnvironmentObject var m: Moteur
@@ -39,6 +39,7 @@ struct Racine: View {
             List(selection: $ecran) {
                 Label("Dashboard", systemImage: "chart.bar.fill").tag(Ecran.dashboard)
                 Label("Équipes", systemImage: "slider.vertical.3").tag(Ecran.equipes)
+                Label("Mémoire", systemImage: "bookmark.fill").tag(Ecran.memoire)
                 Section("Salons") {
                     ForEach(m.projets) { p in
                         HStack {
@@ -46,6 +47,7 @@ struct Racine: View {
                             Spacer()
                             if m.enPause.contains(p.id) { Image(systemName: "pause.fill").foregroundStyle(.secondary) }
                             else { ForEach(m.equipe(p.id).membres.filter { m.activite($0.id, p.id).actif }) { Voyant(couleur: $0.teinte.couleur, allume: true) } }
+                            if m.accords.contains(where: { $0.projet == p.id }) { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(Teinte.ambre.couleur).help("Ton accord est demandé") }
                             if !m.enMarche.contains(p.id), p.taches.contains(where: { $0.etat == .aValider }) { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(Teinte.ambre.couleur).help("Quelque chose à valider") }
                         }
                         .tag(Ecran.salon(p.id))
@@ -69,6 +71,7 @@ struct Racine: View {
             switch ecran {
             case .dashboard: Dashboard()
             case .equipes: VueEquipes()
+            case .memoire: VueMemoire()
             case .salon(let id): if m.projet(id) != nil { Salon(id: id).id(id) } else { Accueil { creation = true } }
             case nil: Accueil { creation = true }
             }
@@ -78,6 +81,12 @@ struct Racine: View {
             m.premierLancement(ollama: cat.ollama ?? [])
             // Gemini passe par Chrome : autant qu'il soit déjà prêt, si une équipe s'en sert.
             if m.equipes.contains(where: { $0.membres.contains { $0.ia == .gemini } }) { try? await VraiesIA.preparerChrome() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .ouvrirSalon)) { n in if let id = n.object as? UUID, m.projet(id) != nil { ecran = .salon(id) } }
+        .onChange(of: m.enMarche.isEmpty) { if !m.enMarche.isEmpty { Notifieur.seul.demander() } }
+        .onAppear {
+            Notifieur.seul.preparer()
+            m.prevenir = { [weak m] id, titre, texte in Notifieur.seul.prevenir(id, m?.projet(id)?.nom ?? "", titre, texte) }
         }
         .onAppear { if ecran == nil, let p = m.projets.first { ecran = .salon(p.id) } }
         .onReceive(NotificationCenter.default.publisher(for: .nouveauSalon)) { _ in creation = true }
@@ -160,6 +169,9 @@ struct VueReglages: View {
             SectionMaj()
             Section("Projets") {
                 LabeledContent("Dossier des nouveaux projets") { HStack { Text(m.reglages.dossierProjets).lineLimit(1).truncationMode(.middle); Button("Choisir…", action: choisir) } }
+            }
+            Section("Code") {
+                Toggle("Proposer de tester le code produit", isOn: $m.reglages.proposerTests)
             }
             Section("Limites") {
                 Stepper("Appels maximum par demande : \(m.reglages.appelsMax)", value: $m.reglages.appelsMax, in: 10...200, step: 10)

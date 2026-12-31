@@ -20,6 +20,14 @@ enum Capture {
                 if let x = m.equipe(p.id).chef { image(ReglageMembre(id: p.id, membre: x.id).environmentObject(m).environmentObject(cat), 340, 420, sombre, sortie.appendingPathComponent("membre-\(s).png")) }
             }
         }
+        let a = Accord(projet: UUID(), titre: "Calculer l'addition", commande: "node --test tests/addition.test.js", raison: "Vérifie que les totaux et la TVA sont justes.")
+        for s in [false, true] { image(CarteAccord(accord: a) { _, _ in }.padding(20), 700, 300, s, sortie.appendingPathComponent("accord-\(s ? "sombre" : "clair").png")) }
+        m.souvenirs = [Souvenir("Toujours en français"), Souvenir("J'aime les couleurs vives et les mises en page simples", salon: "Café Lune")]
+        image(VueMemoire().environmentObject(m), 900, 520, false, sortie.appendingPathComponent("memoire.png"))
+        if let p = m.projets.first, let f = p.messages.compactMap(\.livres).first {
+            let d = URL(fileURLWithPath: p.dossier)
+            for x in f { image(Apercu(livre: Livre(url: d.appendingPathComponent(x), dossier: d)), 980, 640, false, sortie.appendingPathComponent("apercu-\(x.replacingOccurrences(of: "/", with: "-")).png")) }
+        }
         for s in [false, true] { image(VueEquipes().environmentObject(m).environmentObject(cat), 1060, 820, s, sortie.appendingPathComponent("equipes-\(s ? "sombre" : "clair").png")) }
         image(Accueil {}.environmentObject(m), 800, 500, false, sortie.appendingPathComponent("accueil.png"))
         image(VueReglages().environmentObject(m).environmentObject(cat).environmentObject(Majeur()), 560, 640, false, sortie.appendingPathComponent("reglages.png"))

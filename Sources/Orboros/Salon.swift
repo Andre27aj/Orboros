@@ -11,6 +11,7 @@ struct Salon: View {
     @State private var joints: [URL] = []
     @State private var survol = false
     @State private var erreur: String?
+    @State private var apercu: Livre?
     @FocusState private var saisie: Bool
 
     init(id: UUID, joints: [URL] = []) { self.id = id; _joints = State(initialValue: joints) }
@@ -24,7 +25,7 @@ struct Salon: View {
             conversation
             if panneau {
                 Rectangle().fill(Console.trait).frame(width: 1)
-                Panneau(id: id).frame(width: 372)
+                Panneau(id: id, montrer: montrer).frame(width: 372)
             }
         }
         .background(Console.fond)
@@ -39,6 +40,7 @@ struct Salon: View {
             Button { panneau.toggle() } label: { Label("Console", systemImage: "slider.vertical.3") }.help("Afficher ou masquer la console")
         }
         .onAppear { saisie = true }
+        .sheet(item: $apercu) { Apercu(livre: $0) }
         .alert("Refaire « \(aRefaire?.titre ?? "") »", isPresented: .init(get: { aRefaire != nil }, set: { if !$0 { aRefaire = nil } })) {
             TextField("Ce qu'il faut changer", text: $remarque)
             Button("Refaire") { if let t = aRefaire { m.refaire(t.id, id, remarque: remarque) }; remarque = "" }
@@ -73,12 +75,14 @@ struct Salon: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         if p.messages.isEmpty { vide }
-                        ForEach(p.messages) { x in Ligne(message: x, dossier: p.dossier, tache: validation(x), occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }) }
+                        ForEach(p.messages) { x in Ligne(message: x, dossier: p.dossier, tache: validation(x), occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }, montrer: montrer) }
                         ForEach(m.equipe(id).membres.filter { m.activite($0.id, id).actif }) { a in EnTrain(membre: a, activite: m.activite(a.id, id), pause: pause) }
+                        ForEach(m.accords.filter { $0.projet == id }) { a in CarteAccord(accord: a) { m.repondre(a.id, $0, toujours: $1) }.padding(.leading, 48) }
                         Color.clear.frame(height: 1).id("bas")
                     }.padding(.horizontal, 28).padding(.vertical, 26).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
                 }
                 .defaultScrollAnchor(.bottom)
+                .onChange(of: m.accords.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
                 .onChange(of: p.messages.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
             }
             Rectangle().fill(Console.trait).frame(height: 1)
@@ -87,10 +91,19 @@ struct Salon: View {
                     HStack(spacing: 8) { ForEach(joints, id: \.self) { u in Etiquette(url: u) { joints.removeAll { $0 == u } } } }.padding(.horizontal, 16).padding(.top, 12)
                 }
             }
+            if !appelables.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(appelables) { x in
+                        Button { appeler(x) } label: { HStack(spacing: 6) { Logo(carte: x.carte, taille: 16); Text(x.nom).font(.system(size: 12, weight: .medium)).lineLimit(1) }.padding(.horizontal, 10).padding(.vertical, 7).background(x.teinte.surface, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle()) }
+                            .buttonStyle(.plain).help("Parler seulement à \(x.nom)")
+                    }
+                    Spacer(minLength: 0)
+                }.padding(.horizontal, 16).padding(.top, 12)
+            }
             HStack(alignment: .bottom, spacing: 10) {
                 Button(action: choisir) { Image(systemName: "paperclip").font(.system(size: 16, weight: .medium)).frame(width: 34, height: 38).contentShape(Rectangle()) }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Joindre des fichiers, ou glisse-les dans la conversation").accessibilityLabel("Joindre des fichiers")
-                TextField(marche ? "Ajoute une remarque, l'équipe la lira après son travail en cours" : "Écris à l'équipe", text: $texte, axis: .vertical)
+                TextField(marche ? "Ajoute une remarque, l'équipe la lira après son travail en cours" : "Écris à l'équipe, ou @ pour une seule IA", text: $texte, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...8).focused($saisie).font(.system(size: 14))
                     // Sinon le champ avale le fichier déposé et écrit son chemin.
                     .disabled(survol)
@@ -112,6 +125,20 @@ struct Salon: View {
             Text("Par exemple : « Fais 5 objets 3D pour mon jeu Roblox, style cartoon très coloré ».").font(.system(size: 14)).foregroundStyle(.secondary)
         }.padding(.vertical, 40)
     }
+    private func montrer(_ f: String) { let d = URL(fileURLWithPath: p.dossier); apercu = Livre(url: d.appendingPathComponent(f), dossier: d) }
+    /// Ce qui est tapé après le dernier @, s'il commence un mot.
+    private var debutAppel: String? {
+        guard let i = texte.lastIndex(of: "@"), i == texte.startIndex || texte[texte.index(before: i)].isWhitespace else { return nil }
+        return String(texte[texte.index(after: i)...])
+    }
+    private var appelables: [Membre] {
+        guard let d = debutAppel else { return [] }
+        return m.equipe(id).membres.filter { d.isEmpty || $0.nom.range(of: d, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+    private func appeler(_ x: Membre) {
+        guard let i = texte.lastIndex(of: "@") else { return }
+        texte = texte[..<i] + "@\(x.nom) "; saisie = true
+    }
     private var vierge: Bool { joints.isEmpty && texte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private func envoyer() { 
         guard !vierge else { return }
@@ -130,7 +157,7 @@ struct Ligne: View {
     let dossier: String
     let tache: Tache?
     let occupe: Bool
-    var valider: (Tache) -> Void, refaire: (Tache) -> Void, troisD: (Tache) -> Void
+    var valider: (Tache) -> Void, refaire: (Tache) -> Void, troisD: (Tache) -> Void, montrer: (String) -> Void
     @State private var prompt = false
 
     var body: some View {
@@ -157,6 +184,12 @@ struct Ligne: View {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(u.filter(Jointes.estImage), id: \.self) { Vignette(chemin: $0.path, hauteur: 200, legende: $0.lastPathComponent) }
                             ForEach(u.filter { !Jointes.estImage($0) }, id: \.self) { Etiquette(url: $0) }
+                        }.padding(.top, 6)
+                    }
+                    if let l = message.livres {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(l.prefix(8), id: \.self) { f in Etiquette(url: URL(fileURLWithPath: dossier).appendingPathComponent(f), aide: "Aperçu de", ouvrir: { montrer(f) }) }
+                            if l.count > 8 { Text("et \(l.count - 8) autres, dans la console à droite").font(.system(size: 12)).foregroundStyle(.secondary) }
                         }.padding(.top, 6)
                     }
                     if let i = message.image { Vignette(chemin: i).padding(.top, 8) }
@@ -197,12 +230,14 @@ struct Vignette: View {
 /// Un fichier joint : icône, nom, et une croix tant qu'il n'est pas envoyé.
 struct Etiquette: View {
     let url: URL
+    var aide = "Ouvrir"
+    var ouvrir: (() -> Void)?
     var retirer: (() -> Void)?
     var body: some View {
         HStack(spacing: 8) {
-            Button { NSWorkspace.shared.open(url) } label: {
+            Button { if let ouvrir { ouvrir() } else { NSWorkspace.shared.open(url) } } label: {
                 HStack(spacing: 8) { Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 20, height: 20); Text(url.lastPathComponent).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 220) }.contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Ouvrir \(url.lastPathComponent)")
+            }.buttonStyle(.plain).help("\(aide) \(url.lastPathComponent)")
             if let retirer { Button(action: retirer) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain).help("Retirer").accessibilityLabel("Retirer \(url.lastPathComponent)") }
         }
         .padding(.horizontal, 10).padding(.vertical, 7).background(Console.creux, in: RoundedRectangle(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Console.trait) }.fixedSize()
@@ -229,6 +264,7 @@ struct Panneau: View {
     @EnvironmentObject var m: Moteur
     @EnvironmentObject var cat: Catalogue
     let id: UUID
+    var montrer: (String) -> Void
     @State private var ouvert: UUID?
     var body: some View {
         let taches = m.projet(id)?.taches ?? []
@@ -262,6 +298,21 @@ struct Panneau: View {
                         if !taches.isEmpty { Text("\(taches.filter { $0.etat == .finie }.count) sur \(taches.count)").monospacedDigit().foregroundStyle(.secondary) } }
                     if taches.isEmpty { Text("\(e.chef?.nom ?? "Le chef") les ajoutera ici.").foregroundStyle(.secondary) }
                     ForEach(taches.reversed()) { ligne($0) }
+                }
+                let f = m.fichiers(id)
+                if !f.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Fichiers").font(.system(size: 14, weight: .semibold))
+                        ForEach(f.prefix(30), id: \.self) { x in
+                            Button { montrer(x) } label: {
+                                HStack(spacing: 8) { Image(nsImage: NSWorkspace.shared.icon(forFile: (m.projet(id)?.dossier ?? "") + "/" + x)).resizable().frame(width: 16, height: 16); Text(x).font(.system(size: 12)).lineLimit(1).truncationMode(.middle); Spacer(minLength: 0) }.contentShape(Rectangle())
+                            }.buttonStyle(.plain).help("Aperçu de \(x)")
+                        }
+                        if f.count > 30 { Text("et \(f.count - 30) autres dans le dossier du projet").font(.system(size: 11)).foregroundStyle(.secondary) }
+                    }
+                }
+                if m.projet(id)?.testsAcceptes == true {
+                    HStack { Text("Les tests se lancent sans te demander.").font(.system(size: 11)).foregroundStyle(.secondary); Spacer(); Button("Me redemander") { m.nePlusAccepterTests(id) }.buttonStyle(.link).font(.system(size: 11)) }
                 }
             }.padding(16)
         }.background(Console.rail)

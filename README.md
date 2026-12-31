@@ -39,9 +39,14 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 
 ## Bon à savoir
 
+- **Une seule IA :** écris `@Gemini` ou `@Claude` pour ne parler qu'à elle.
+- **Aperçu :** clique sur un fichier produit pour voir la page, le code ou le document dans l'app.
+- **Tests :** l'app peut lancer le code produit, avec ton accord, sur une copie isolée : sans internet et sans accès à tes autres fichiers. L'équipe corrige si ça échoue.
+- **Mémoire :** tes goûts et tes règles valent dans tous les salons. Tu peux les relire, les corriger et les effacer.
+- **Notifications :** quand l'équipe a fini, te répond ou attend ton accord.
 - **Tu gardes la main :** pause, bouton **Interrompre**, validation des images, nombre d'appels limité par demande.
 - **Tes fichiers :** joins-les avec le trombone ou glisse-les dans la conversation (PDF, Word, texte, code, CSV, images ; 20 par message, 50 Mo chacun). Ils sont copiés dans `recus/` et envoyés aux IA de l'équipe, donc aussi aux services en ligne si tu en utilises.
-- **Dossier du projet :** l'équipe écrit seulement dans le dossier du projet et n'exécute aucun code.
+- **Dossier du projet :** l'équipe écrit seulement dans le dossier du projet et ne lance aucun code hors des tests que tu acceptes.
 - **Clés :** elles sont dans le trousseau de ton Mac, et ne partent qu'en https.
 - **Coût :** les services en ligne facturent chaque appel. Conduire Chrome passe par Claude et consomme beaucoup de tokens (150 000 à 440 000 par échange pendant les essais, surtout du cache).
 - **Conditions de Google :** vérifie que cet usage automatisé de Gemini les respecte.
