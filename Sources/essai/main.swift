@@ -3,7 +3,7 @@ import Foundation
 import OrborosCore
 // Essais réels, hors de l'app et de ses vrais salons.
 let a = CommandLine.arguments
-guard a.count > 2 else { print("essai gemini|local|image|onglets|projet|interrompre|equipe-locale|equipe-dev \"texte\" [fichiers…]"); exit(2) }
+guard a.count > 2 else { print("essai gemini|local|image|maj|onglets|projet|interrompre|equipe-locale|equipe-dev \"texte\" [fichiers…]"); exit(2) }
 let base = FileManager.default.temporaryDirectory.appendingPathComponent("equipe-essai-\(UUID().uuidString.prefix(6))")
 let ia = VraiesIA()
 do {
@@ -14,6 +14,10 @@ do {
         print(m.nom, m.modele)
         let r = try await ia.demander(Demande(membre: m, systeme: "Tu es \(m.nom).", prompt: a[2], schema: #"{"type":"object","properties":{"ok":{"type":"boolean"},"message":{"type":"string"}},"required":["ok","message"]}"#, dossier: "/", pieces: a.dropFirst(3).map { URL(fileURLWithPath: $0) }))
         print(String(decoding: r.json ?? Data(), as: UTF8.self)); r.usages.forEach { print($0.qui.nom, $0.modele, $0.total, $0.vitesse ?? 0) }
+    case "maj":
+        // Cherche et vérifie la version en ligne pour cette app, sans l'installer.
+        let t = Date(), p = try await MiseAJour(app: URL(fileURLWithPath: a[2])).chercher()
+        print(p.map { "version \($0.version) vérifiée" } ?? "à jour", Date().timeIntervalSince(t), "s"); p.map(MiseAJour.jeter)
     case "onglets":
         // Ouvre une page Gemini en arrière-plan, puis vérifie qu'elle seule est refermée.
         let avant = await VraiesIA.onglets(); print("avant :", avant?.count ?? -1)
