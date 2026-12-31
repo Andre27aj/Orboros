@@ -261,9 +261,9 @@ struct Fiche: View {
                         champ("Dans l'équipe, ce membre peut") {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(Talent.allCases, id: \.self) { t in
-                                    let non = t == .images && membre.ia != .gemini
+                                    let non = t == .images && !membre.ia.dessine
                                     Toggle(isOn: .init(get: { membre.sait(t) }, set: { if $0 { membre.talents.insert(t) } else { membre.talents.remove(t) } })) {
-                                        (Text(t.titre) + Text(non ? " (seulement Gemini dans Chrome)" : "").foregroundStyle(.secondary)).frame(maxWidth: .infinity, alignment: .leading)
+                                        (Text(t.titre) + Text(non ? " (seulement Gemini dans Chrome ou Antigravity)" : "").foregroundStyle(.secondary)).frame(maxWidth: .infinity, alignment: .leading)
                                     }.toggleStyle(.switch).controlSize(.small).tint(membre.teinte.couleur).disabled(non)
                                 }
                             }

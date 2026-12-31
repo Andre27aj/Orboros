@@ -308,7 +308,8 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
     }
 
     public func image(_ prompt: String, vers: URL, membre: Membre, discussion: String?, pieces: [URL]) async throws -> Reponse {
-        try await chrome.seul {
+        if membre.ia == .antigravity { return try await imageAntigravity(prompt, vers: vers, membre: membre, pieces: pieces) }
+        return try await chrome.seul {
             let debut = Date()
             let (j, usages) = try await self.piloter("Demande cette image à Gemini, attends qu'elle soit finie, puis clique sur son bouton de téléchargement en taille réelle et attends quelques secondes. Ne télécharge qu'une image, une seule fois.",
                 prompt: "Génère une image : " + prompt, discussion: discussion, pieces: pieces)

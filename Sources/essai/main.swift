@@ -12,7 +12,7 @@ do {
         let e = Equipe.polyvalente(ollama: await VraiesIA.modelesOllama() ?? [])
         let m = e.membres.first { $0.ia == (a[1] == "local" ? .ollama : .gemini) }!
         print(m.nom, m.modele)
-        let r = try await ia.demander(Demande(membre: m, systeme: "Tu es \(m.nom).", prompt: a[2], schema: #"{"type":"object","properties":{"ok":{"type":"boolean"},"message":{"type":"string"}},"required":["ok","message"]}"#, dossier: "/", pieces: a.dropFirst(3).map { URL(fileURLWithPath: $0) }))
+        let r = try await ia.demander(Demande(membre: m, systeme: "Tu es \(m.nom).", prompt: a[2], schema: #"{"type":"object","properties":{"ok":{"type":"boolean"},"message":{"type":"string"}},"required":["ok","message"]}"#, dossier: "/", pieces: a.dropFirst(3).filter { $0 != "--agy" }.map { URL(fileURLWithPath: $0) }))
         print(String(decoding: r.json ?? Data(), as: UTF8.self)); r.usages.forEach { print($0.qui.nom, $0.modele, $0.total, $0.vitesse ?? 0) }
     case "mac":
         // Les IA trouvées sur ce Mac, et un vrai échange avec Antigravity.
@@ -35,7 +35,7 @@ do {
         try await Task.sleep(for: .seconds(4))
         print("pendant :", await VraiesIA.onglets()?.count ?? -1)
         print("fermés :", await VraiesIA.fermerGemini(sauf: avant)); print("après :", await VraiesIA.onglets()?.count ?? -1)
-    case "image": let r = try await ia.image(a[2], vers: base.appendingPathComponent("image.png"), membre: Equipe.polyvalente().membres[2], discussion: nil, pieces: a.dropFirst(3).map { URL(fileURLWithPath: $0) }); print(r.texte); r.usages.forEach { print($0.qui.nom, $0.modele, $0.total, $0.duree) }
+    case "image": let r = try await ia.image(a[2], vers: base.appendingPathComponent("image.png"), membre: a.contains("--agy") ? Trouvee(.antigravity, "gemini-4-carbon-low", titre: "").membre : Equipe.polyvalente().membres[2], discussion: nil, pieces: a.dropFirst(3).filter { $0 != "--agy" }.map { URL(fileURLWithPath: $0) }); print(r.texte); r.usages.forEach { print($0.qui.nom, $0.modele, $0.total, $0.duree) }
     default:
         let m = await Moteur(ia: ia, stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
         let l = await VraiesIA.modelesOllama() ?? []

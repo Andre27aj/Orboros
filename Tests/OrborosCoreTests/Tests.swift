@@ -442,7 +442,15 @@ final class DetectionTests: XCTestCase {
         let e = Equipe.polyvalente(ollama: ["ministral-3:14b"])
         let l = [Trouvee(.claude, titre: "c"), Trouvee(.antigravity, titre: "a"), Trouvee(.ollama, "ministral-3:14b", titre: "m"), Trouvee(.ollama, "qwen3.5:latest", titre: "q")]
         XCTAssertEqual(Detection.manquantes(l, dans: e).map(\.titre), ["a", "q"])
-        XCTAssertEqual(l[1].membre.nom, "Antigravity"); XCTAssertEqual(l[3].membre.nom, "Qwen"); XCTAssertFalse(l[1].membre.sait(.images))
+        XCTAssertEqual(l[1].membre.nom, "Antigravity"); XCTAssertEqual(l[3].membre.nom, "Qwen"); XCTAssertTrue(l[1].membre.sait(.images)); XCTAssertFalse(l[3].membre.sait(.images))
+    }
+    func testImageAntigravity() throws {
+        let f = FileManager.default, d = f.temporaryDirectory.appendingPathComponent(UUID().uuidString), id = UUID().uuidString.lowercased(), t = Date()
+        try f.createDirectory(at: d.appendingPathComponent(id), withIntermediateDirectories: true); defer { try? f.removeItem(at: d) }
+        XCTAssertNil(VraiesIA.imageCreee(id, depuis: t, racine: d))
+        for n in ["a.jpg", "note.md"] { try Data("x".utf8).write(to: d.appendingPathComponent(id + "/" + n)) }
+        XCTAssertEqual(VraiesIA.imageCreee(id, depuis: t, racine: d)?.lastPathComponent, "a.jpg")
+        XCTAssertNil(VraiesIA.imageCreee(id, depuis: t.addingTimeInterval(60), racine: d), "ancienne image"); XCTAssertNil(VraiesIA.imageCreee("../..", depuis: t, racine: d)); XCTAssertNil(VraiesIA.imageCreee(nil, depuis: t, racine: d))
     }
     func testEnclos() async throws {
         let h = Outils.maison, cible = h + "/orboros-enclos-\(UUID().uuidString)"

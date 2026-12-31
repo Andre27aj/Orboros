@@ -39,7 +39,7 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 
 ## Bon à savoir
 
-- **IA déjà installées :** l'app repère Claude Code, Antigravity (`agy`), Codex et tes modèles Ollama, et propose de les ajouter à l'équipe. Antigravity et Codex n'ont accès ni à tes fichiers personnels ni au reste du Mac.
+- **IA déjà installées :** l'app repère Claude Code, Antigravity (`agy`), Codex et tes modèles Ollama, et propose de les ajouter à l'équipe. Antigravity sait aussi créer des images, sans passer par Chrome. Antigravity et Codex n'ont accès ni à tes fichiers personnels ni au reste du Mac.
 - **Une seule IA :** écris `@Gemini` ou `@Claude` pour ne parler qu'à elle.
 - **Aperçu :** clique sur un fichier produit pour voir la page, le code ou le document dans l'app.
 - **Tests :** l'app peut lancer le code produit, avec ton accord, sur une copie isolée : sans internet et sans accès à tes autres fichiers. L'équipe corrige si ça échoue.

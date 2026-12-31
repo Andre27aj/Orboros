@@ -14,7 +14,8 @@ public struct Trouvee: Identifiable, Equatable, Sendable {
         case .gemini: Membre(nom: "Gemini", role: "Tu apportes des idées et un œil critique, et tu crées les images avec Nano Banana.", ia: .gemini, teinte: .gris, talents: [.texte, .images, .avis])
         case .codex: Membre(nom: "Codex", role: RoleType.tous[0].role, ia: .codex, teinte: .gris, talents: [.texte, .fichiers, .relecture])
         case .ollama: Membre(nom: Membre.nomIA(.ollama, modele), role: "Tu résumes, tu tries et tu reformules." + Membre.roleLocal, ia: .ollama, modele: modele, teinte: .gris, talents: [.texte])
-        case .antigravity, .geminiCLI, .service: Membre(nom: Membre.nomIA(ia, modele), role: "Tu apportes des idées, des recherches et un autre regard.", ia: ia, modele: modele, teinte: .gris, symbole: ia == .antigravity ? "paperplane.fill" : nil, talents: [.texte, .fichiers, .avis])
+        case .antigravity: Membre(nom: "Antigravity", role: "Tu apportes des idées et un autre regard, et tu crées les images avec Nano Banana.", ia: .antigravity, modele: modele, teinte: .gris, symbole: "paperplane.fill", talents: [.texte, .fichiers, .images, .avis])
+        case .geminiCLI, .service: Membre(nom: Membre.nomIA(ia, modele), role: "Tu apportes des idées, des recherches et un autre regard.", ia: ia, modele: modele, teinte: .gris, talents: [.texte, .fichiers, .avis])
         }
     }
 }
@@ -88,12 +89,13 @@ enum Enclos {
     (deny file-write* (literal (string-append (param "ETAT") "/settings.json")) (literal (string-append (param "ETAT") "/config.toml")) (subpath (string-append (param "ETAT") "/mcp")))
     (allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))
     """
-    static func lancer(_ nom: String, _ args: [String], entree: String = "", etat: String, delai: Double) async throws -> (code: Int32, sortie: Data, erreurs: String) {
+    static func lancer(_ nom: String, _ args: [String], entree: String = "", etat: String, pieces: [URL] = [], delai: Double) async throws -> (code: Int32, sortie: Data, erreurs: String) {
         guard let p = nom.hasPrefix("/") ? nom : Outils.chemin(nom) else { throw Erreur.introuvable(nom) }
         let f = FileManager.default, t = f.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("orboros-ia-\(UUID().uuidString)")
         let bac = t.path.hasPrefix("/var/") ? "/private" + t.path : t.path
         try f.createDirectory(atPath: bac + "/tmp", withIntermediateDirectories: true); try f.createDirectory(atPath: bac + "/vide", withIntermediateDirectories: true)
         defer { try? f.removeItem(atPath: bac) }
+        for p in pieces { try f.copyItem(atPath: p.path, toPath: bac + "/vide/" + p.lastPathComponent) }
         do {
             return try await Processus.lancer("sandbox-exec", ["-D", "MAISON=\(Outils.maison)", "-D", "ETAT=\(Outils.maison)/\(etat)", "-D", "BAC=\(bac)", "-p", profil, "/usr/bin/env", "TMPDIR=\(bac)/tmp", p] + args, entree: entree, dossier: bac + "/vide", delai: delai)
         } catch Erreur.delai { throw Erreur.delai(nom == "agy" ? "Antigravity" : "Codex") }
@@ -106,7 +108,38 @@ extension VraiesIA {
         if !d.membre.modele.isEmpty { a += ["--model", d.membre.modele] }
         if let schema { a += ["--json-schema", schema] }
         let r = try await Enclos.lancer("agy", a + ["-p", Self.consigne(d)], etat: ".gemini/antigravity-cli", delai: 240)
-        return try Self.lireAntigravity(r.sortie, erreurs: r.erreurs, carte: d.membre.carte, modele: d.membre.modele)
+        var x = try Self.lireAntigravity(r.sortie, erreurs: r.erreurs, carte: d.membre.carte, modele: d.membre.modele)
+        x.discussion = nil
+        return x
+    }
+    func imageAntigravity(_ prompt: String, vers: URL, membre: Membre, pieces: [URL]) async throws -> Reponse {
+        let debut = Date(), refs = pieces.filter(Jointes.estImage)
+        var a = ["--no-server", "--disable-slash-commands", "--output-format", "json"]
+        if !membre.modele.isEmpty { a += ["--model", membre.modele] }
+        let q = "Crée une seule image avec ton outil de génération d'images, une seule fois, puis réponds par une phrase courte. N'écris aucun autre fichier.\(refs.isEmpty ? "" : " Images de référence, dans le dossier courant : \(refs.map(\.lastPathComponent).joined(separator: ", ")).")\n\nImage : \(prompt)"
+        let s = try await Enclos.lancer("agy", a + ["-p", q], etat: ".gemini/antigravity-cli", pieces: refs, delai: 300)
+        var r = try Self.lireAntigravity(s.sortie, erreurs: s.erreurs, carte: membre.carte, modele: membre.modele)
+        r.usages[0].image = true
+        guard let f = Self.imageCreee(r.discussion, depuis: debut, racine: URL(fileURLWithPath: Outils.maison + "/.gemini/antigravity-cli/brain")) else {
+            r.usages[0].ok = false
+            throw EchecAvecUsage(erreur: .appel("Antigravity n'a pas créé d'image : \(r.texte.coupe(200))"), usages: r.usages)
+        }
+        try FileManager.default.createDirectory(at: vers.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let final = vers.deletingPathExtension().appendingPathExtension(f.pathExtension.lowercased())
+        try? FileManager.default.removeItem(at: final)
+        try FileManager.default.copyItem(at: f, to: final)
+        r.texte = final.path
+        // Cette discussion est celle d'Antigravity, pas la page Gemini du salon.
+        r.discussion = nil
+        return r
+    }
+    /// La dernière image rangée par Antigravity dans le dossier de cette discussion. Le chemin annoncé dans sa réponse n'est pas suivi.
+    static func imageCreee(_ discussion: String?, depuis: Date, racine: URL) -> URL? {
+        guard let id = discussion.flatMap(UUID.init(uuidString:)) else { return nil }
+        let l = (try? FileManager.default.contentsOfDirectory(at: racine.appendingPathComponent(id.uuidString.lowercased()), includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey])) ?? []
+        return l.filter { ["png", "jpg", "jpeg", "webp"].contains($0.pathExtension.lowercased()) }
+            .compactMap { u in (try? u.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])).flatMap { v in v.isRegularFile == true ? v.contentModificationDate.map { (u, $0) } : nil } }
+            .filter { $0.1 >= depuis.addingTimeInterval(-1) }.max { $0.1 < $1.1 }?.0
     }
     func codex(_ d: Demande) async throws -> Reponse {
         var a = ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--json"]
@@ -131,7 +164,8 @@ extension VraiesIA {
         x.entree = max(0, (u["input_tokens"] as? Int ?? 0) - x.cacheLu)
         x.sortie = u["output_tokens"] as? Int ?? 0
         x.duree = j["duration_seconds"] as? Double ?? 0
-        return Reponse(texte: rep, usages: [x])
+        var r = Reponse(texte: rep, usages: [x]); r.discussion = j["conversation_id"] as? String
+        return r
     }
     /// Une ligne JSON par évènement : on garde le dernier message et les compteurs.
     static func lireCodex(_ s: Data, erreurs: String, carte: Carte, modele: String) throws -> Reponse {

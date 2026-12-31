@@ -3,6 +3,7 @@ import Foundation
 /// D'où vient l'IA d'un membre.
 public enum IA: String, Codable, CaseIterable, Sendable {
     case claude, gemini, geminiCLI, ollama, service, antigravity, codex
+    public var dessine: Bool { self == .gemini || self == .antigravity }
     public var nom: String {
         switch self {
         case .claude: "Claude"
@@ -79,8 +80,8 @@ public struct Membre: Codable, Hashable, Identifiable, Sendable {
         if ia != .ollama { role = role.replacingOccurrences(of: Self.roleLocal, with: "") }
     }
     public var carte: Carte { Carte(id: id, nom: nom, ia: ia, teinte: teinte, symbole: symbole, logo: Self.logo(ia, modele)) }
-    /// Seul le site de Gemini sait dessiner ici.
-    public func sait(_ t: Talent) -> Bool { talents.contains(t) && (t != .images || ia == .gemini) }
+    /// Nano Banana, par le site de Gemini ou par Antigravity.
+    public func sait(_ t: Talent) -> Bool { talents.contains(t) && (t != .images || ia.dessine) }
 
     public static func logo(_ ia: IA, _ modele: String) -> String? {
         switch ia {

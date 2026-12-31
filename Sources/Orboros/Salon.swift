@@ -356,7 +356,7 @@ struct ReglageMembre: View {
                 Toggle("Participe à ce salon", isOn: .init(get: { !m.auRepos(membre, id) }, set: { m.reposer(membre, !$0, id) })).toggleStyle(.switch).disabled(seul).help(seul ? "Il faut garder au moins un membre" : "")
                 ChoixIA(membre: .init(get: { m.equipeComplete(id).membre(membre) ?? x }, set: { m.regler($0, id) }))
                 Toggle("Peut créer des images", isOn: .init(get: { x.sait(.images) }, set: { on in var n = x; if on { n.talents.insert(.images) } else { n.talents.remove(.images) }; m.regler(n, id) }))
-                    .toggleStyle(.switch).disabled(x.ia != .gemini).help(x.ia == .gemini ? "" : "Seulement Gemini dans Chrome")
+                    .toggleStyle(.switch).disabled(!x.ia.dessine).help(x.ia.dessine ? "" : "Seulement Gemini dans Chrome ou Antigravity")
                 HStack {
                     Button("Nommer chef") { m.nommerChef(membre, id) }.disabled(chef)
                     Spacer()
