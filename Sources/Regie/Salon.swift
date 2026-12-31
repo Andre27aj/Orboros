@@ -1,5 +1,5 @@
 import SwiftUI
-import EquipeCore
+import RegieCore
 
 struct Salon: View {
     @EnvironmentObject var m: Moteur
@@ -48,7 +48,7 @@ struct Salon: View {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         if p.messages.isEmpty { vide }
                         ForEach(p.messages) { x in Ligne(message: x, tache: validation(x), occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }) }
-                        ForEach(Agent.allCases.filter { m.activite($0, id).actif }) { a in EnTrain(agent: a, activite: m.activite(a, id), pause: pause) }
+                        ForEach(m.equipe(id).membres.filter { m.activite($0.id, id).actif }) { a in EnTrain(membre: a, activite: m.activite(a.id, id), pause: pause) }
                         Color.clear.frame(height: 1).id("bas")
                     }.padding(.horizontal, 28).padding(.vertical, 26).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
                 }
@@ -61,8 +61,8 @@ struct Salon: View {
                     .textFieldStyle(.plain).lineLimit(1...8).focused($saisie).font(.system(size: 14))
                     .onSubmit(envoyer).padding(.horizontal, 14).padding(.vertical, 11)
                     .background(Console.creux, in: RoundedRectangle(cornerRadius: 9))
-                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(saisie ? Agent.gemini.couleur : Console.trait, lineWidth: saisie ? 1.5 : 1) }
-                Button("Envoyer", action: envoyer).buttonStyle(Touche(couleur: Agent.gemini.couleur)).disabled(vierge)
+                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(saisie ? Teinte.bleu.couleur : Console.trait, lineWidth: saisie ? 1.5 : 1) }
+                Button("Envoyer", action: envoyer).buttonStyle(Touche(couleur: Teinte.bleu.couleur)).disabled(vierge)
             }.padding(16)
         }.frame(minWidth: 380)
     }
@@ -94,7 +94,7 @@ struct Ligne: View {
             Label(message.texte, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).textSelection(.enabled).padding(.leading, 48)
         } else {
             HStack(alignment: .top, spacing: 16) {
-                if case .agent(let a) = message.auteur { Logo(agent: a) }
+                if case .agent(let a) = message.auteur { Logo(carte: a) }
                 else { Image(systemName: "person.crop.circle.fill").resizable().frame(width: 32, height: 32).foregroundStyle(.secondary).accessibilityHidden(true) }
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -117,7 +117,7 @@ struct Ligne: View {
     @ViewBuilder private func boutons(_ t: Tache) -> some View {
         HStack(spacing: 12) {
             if t.etat == .aValider { Button { valider(t) } label: { Label("Valider", systemImage: "checkmark.circle.fill") }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A))) }
-            else if t.etat == .finie { Label("Validée", systemImage: "checkmark.circle.fill").fontWeight(.semibold).foregroundStyle(Agent.artiste.couleur) }
+            else if t.etat == .finie { Label("Validée", systemImage: "checkmark.circle.fill").fontWeight(.semibold).foregroundStyle(Teinte.vert.couleur) }
             Button { refaire(t) } label: { Label("Refaire", systemImage: "arrow.clockwise") }.buttonStyle(Touche(couleur: teinte(0xC4502F, 0xC9523A))).disabled(occupe)
             if t.genre == .image3d && t.etat == .finie { Button { troisD(t) } label: { Label("Créer en 3D dans Roblox Studio", systemImage: "cube.fill") }.buttonStyle(Touche(couleur: teinte(0x1F63DB, 0x2A6BDB))).disabled(occupe) }
         }
@@ -135,25 +135,25 @@ struct Vignette: View {
             if let image {
                 Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10)).frame(maxWidth: 520, maxHeight: 420, alignment: .leading)
                     .onTapGesture { NSWorkspace.shared.open(URL(fileURLWithPath: chemin)) }.help("Ouvrir l'image")
-                    .accessibilityLabel("Image créée par Gemini")
+                    .accessibilityLabel("Image créée par l'équipe")
             } else { Label("Image introuvable", systemImage: "photo").foregroundStyle(.secondary) }
         }.onAppear { image = NSImage(contentsOfFile: chemin) }
     }
 }
 
 struct EnTrain: View {
-    let agent: Agent, activite: Activite, pause: Bool
+    let membre: Membre, activite: Activite, pause: Bool
     var body: some View {
         HStack(spacing: 16) {
-            Logo(agent: agent)
-            Voyant(couleur: agent.couleur, allume: !pause)
+            Logo(carte: membre.carte)
+            Voyant(couleur: membre.teinte.couleur, allume: !pause)
             Text(texte).font(.system(size: 14)).foregroundStyle(.secondary)
         }
     }
     private var texte: String {
-        if pause { return "\(agent.nom) est en pause" }
-        if case .travaille(let t, _) = activite { return "\(agent.nom) travaille : \(t)" }
-        return "\(agent.nom) réfléchit"
+        if pause { return "\(membre.nom) est en pause" }
+        if case .travaille(let t, _) = activite { return "\(membre.nom) travaille : \(t)" }
+        return "\(membre.nom) réfléchit"
     }
 }
 
@@ -162,19 +162,24 @@ struct Panneau: View {
     let id: UUID
     var body: some View {
         let taches = m.projet(id)?.taches ?? []
-        let conso = Dictionary(grouping: m.usages.filter { $0.projet == id }, by: \.agent).mapValues { $0.reduce(0) { $0 + $1.total } }
-        let total = max(1, conso.values.reduce(0, +))
+        let conso = Dictionary(grouping: m.usages.filter { $0.projet == id }, by: \.qui.id).mapValues { $0.reduce(0) { $0 + $1.total } }
+        let e = m.equipe(id), l = e.membres
+        // Le pilotage de Chrome est à part : ici, chaque jauge montre le travail du membre lui-même.
+        let total = max(1, l.reduce(0) { $0 + (conso[$1.id] ?? 0) })
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: l.count <= 4 ? max(1, l.count) : l.count <= 6 ? 3 : 4)
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                HStack(spacing: 8) {
-                    ForEach(Agent.allCases) { a in
-                        Tranche(agent: a, activite: m.activite(a, id), tokens: conso[a] ?? 0, part: Double(conso[a] ?? 0) / Double(total), pause: m.enPause.contains(id))
+                Picker("Équipe", selection: .init(get: { e.id }, set: { m.changerEquipe($0, id) })) { ForEach(m.equipes) { Text($0.nom).tag($0.id) } }
+                    .disabled(m.enMarche.contains(id)).help(m.enMarche.contains(id) ? "Attends la fin du travail pour changer d'équipe" : "L'équipe de ce salon")
+                LazyVGrid(columns: cols, spacing: 8) {
+                    ForEach(l) { a in
+                        Tranche(membre: a, chef: a.id == e.chef?.id, activite: m.activite(a.id, id), tokens: conso[a.id] ?? 0, part: Double(conso[a.id] ?? 0) / Double(total), pause: m.enPause.contains(id), hauteur: l.count > 4 ? 96 : 190)
                     }
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     HStack { Text("Tâches").font(.system(size: 14, weight: .semibold)); Spacer()
                         if !taches.isEmpty { Text("\(taches.filter { $0.etat == .finie }.count) sur \(taches.count)").monospacedDigit().foregroundStyle(.secondary) } }
-                    if taches.isEmpty { Text("Claude les ajoutera ici.").foregroundStyle(.secondary) }
+                    if taches.isEmpty { Text("\(e.chef?.nom ?? "Le chef") les ajoutera ici.").foregroundStyle(.secondary) }
                     ForEach(taches.reversed()) { ligne($0) }
                 }
             }.padding(16)
@@ -182,7 +187,7 @@ struct Panneau: View {
     }
     private func ligne(_ t: Tache) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 2).fill(t.responsable.couleur).frame(width: 4, height: 32)
+            RoundedRectangle(cornerRadius: 2).fill(t.responsable.teinte.couleur).frame(width: 4, height: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(t.titre).font(.system(size: 13)).lineLimit(2)
                 Text(t.responsable.nom).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -203,6 +208,6 @@ extension EtatTache {
         }
     }
     var couleur: Color {
-        switch self { case .finie: Agent.artiste.couleur; case .echec: teinte(0xC0281F, 0xFF6B60); case .aValider: Agent.mistral.couleur; case .enCours, .relecture: Agent.gemini.couleur; case .aFaire: .secondary }
+        switch self { case .finie: Teinte.vert.couleur; case .echec: teinte(0xC0281F, 0xFF6B60); case .aValider: Teinte.ambre.couleur; case .enCours, .relecture: Teinte.bleu.couleur; case .aFaire: .secondary }
     }
 }

@@ -1,26 +1,5 @@
 import Foundation
 
-public enum Agent: String, Codable, CaseIterable, Identifiable, Sendable {
-    case claude, artiste, gemini, mistral
-    public var id: String { rawValue }
-    public var nom: String {
-        switch self {
-        case .claude: "Claude"
-        case .artiste: "Directeur artistique"
-        case .gemini: "Gemini"
-        case .mistral: "Mistral"
-        }
-    }
-    public var role: String {
-        switch self {
-        case .claude: "Chef d'équipe, code"
-        case .artiste: "Prompts et style"
-        case .gemini: "Recherche, avis, images"
-        case .mistral: "Résumés, tri, local"
-        }
-    }
-}
-
 public enum Genre: String, Codable, Sendable { case texte, fichiers, image, image3d }
 
 public enum EtatTache: String, Codable, CaseIterable, Sendable {
@@ -43,7 +22,7 @@ public struct Tache: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
     public var titre: String
     public var consigne: String
-    public var responsable: Agent
+    public var responsable: Carte
     public var genre: Genre
     public var depend: [UUID] = []
     public var etat: EtatTache = .aFaire
@@ -53,13 +32,13 @@ public struct Tache: Codable, Identifiable, Equatable, Sendable {
     public var renvois = 0
     public var debut: Date?
     public var fin: Date?
-    public init(titre: String, consigne: String, responsable: Agent, genre: Genre) {
+    public init(titre: String, consigne: String, responsable: Carte, genre: Genre) {
         self.titre = titre; self.consigne = consigne; self.responsable = responsable; self.genre = genre
     }
 }
 
 public struct Message: Codable, Identifiable, Equatable, Sendable {
-    public enum Auteur: Codable, Equatable, Sendable { case moi, systeme, agent(Agent) }
+    public enum Auteur: Codable, Equatable, Sendable { case moi, systeme, agent(Carte) }
     public var id = UUID()
     public var date = Date()
     public var auteur: Auteur
@@ -84,14 +63,16 @@ public struct Projet: Codable, Identifiable, Equatable, Sendable {
     public var gemini: String?
     public var messages: [Message] = []
     public var taches: [Tache] = []
-    public init(nom: String, dossier: String) { self.nom = nom; self.dossier = dossier }
+    /// Son équipe. Si elle a été supprimée, la première de la liste prend le relais.
+    public var equipe: UUID?
+    public init(nom: String, dossier: String, equipe: UUID? = nil) { self.nom = nom; self.dossier = dossier; self.equipe = equipe }
 }
 
 /// Un appel à une IA, tel qu'il est compté dans le dashboard.
 public struct Usage: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
     public var date = Date()
-    public var agent: Agent
+    public var qui: Carte
     public var projet: UUID?
     public var modele: String
     public var motif = ""
@@ -106,18 +87,25 @@ public struct Usage: Codable, Identifiable, Equatable, Sendable {
     public var estime = false
     public var image = false
     public var ok = true
-    public init(agent: Agent, modele: String) { self.agent = agent; self.modele = modele }
+    public init(_ qui: Carte, modele: String) { self.qui = qui; self.modele = modele }
     public var total: Int { entree + sortie + cacheLu + cacheEcrit }
 }
 
 public struct Reglages: Codable, Equatable, Sendable {
-    public var modeleChef = "sonnet"
-    public var modeleArtiste = "haiku"
-    public var modeleMistral = "mistral-equipe"
-    public var geminiParChrome = true
+    public var services: [Service] = []
+    /// Où sont rangés les nouveaux projets.
+    public var dossierProjets = "~/Regie"
     public var appelsMax = 40
     public var alerteTokensJour = 10_000_000
     public init() {}
+    /// Un réglage absent garde sa valeur par défaut : une nouvelle version ne remet pas tout à zéro.
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        services = try c.decodeIfPresent([Service].self, forKey: .services) ?? services
+        dossierProjets = try c.decodeIfPresent(String.self, forKey: .dossierProjets) ?? dossierProjets
+        appelsMax = try c.decodeIfPresent(Int.self, forKey: .appelsMax) ?? appelsMax
+        alerteTokensJour = try c.decodeIfPresent(Int.self, forKey: .alerteTokensJour) ?? alerteTokensJour
+    }
 }
 
 public enum Erreur: LocalizedError, Equatable {
@@ -127,7 +115,7 @@ public enum Erreur: LocalizedError, Equatable {
         case .introuvable(let n): "\(n) est introuvable sur ce Mac."
         case .delai(let n): "\(n) n'a pas répondu à temps."
         case .appel(let m): m
-        case .geminiDeconnecte: "Gemini n'est pas connecté en ligne de commande. Lance « gemini » une fois dans le Terminal, ou choisis « Chrome » dans les Réglages."
+        case .geminiDeconnecte: "Gemini n'est pas connecté en ligne de commande. Lance « gemini » une fois dans le Terminal, ou choisis « Gemini (dans Chrome) » pour ce membre."
         case .plafond(let n): "Plafond de \(n) appels atteint pour cette demande. Écris « continue » pour repartir."
         case .imageAbsente: "Aucune image n'est arrivée dans Téléchargements."
         }

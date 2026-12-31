@@ -1,5 +1,5 @@
 import SwiftUI
-import EquipeCore
+import RegieCore
 
 // Le style « console » conçu avec Gemini (design/maquette-*.jpeg) : une conversation calme, et quatre tranches de table de mixage.
 
@@ -15,45 +15,45 @@ enum Console {
     static let trait = teinte(0xD2D2D9, 0x34343C)
 }
 
-extension Agent {
+extension Teinte {
     var couleur: Color {
         switch self {
-        case .claude: teinte(0xC4502F, 0xE2664A)
-        case .gemini: teinte(0x1F63DB, 0x3B86FF)
-        case .mistral: teinte(0xB87300, 0xF5A20B)
-        case .artiste: teinte(0x1E7F53, 0x33A871)
+        case .terracotta: teinte(0xC4502F, 0xE2664A); case .vert: teinte(0x1E7F53, 0x33A871); case .bleu: teinte(0x1F63DB, 0x3B86FF); case .ambre: teinte(0xB87300, 0xF5A20B)
+        case .violet: teinte(0x7A45D6, 0xA87BFF); case .rose: teinte(0xC2347B, 0xF2639F); case .turquoise: teinte(0x0B7C86, 0x2BB8C4); case .gris: teinte(0x5B6270, 0x9AA1AE)
         }
     }
     /// Surface de sa tranche.
     var surface: Color {
         switch self {
-        case .claude: teinte(0xF7DFD7, 0x46271F)
-        case .gemini: teinte(0xDBE7FC, 0x182C4D)
-        case .mistral: teinte(0xFBEACB, 0x45310F)
-        case .artiste: teinte(0xD6EFE1, 0x18382A)
+        case .terracotta: teinte(0xF7DFD7, 0x46271F); case .vert: teinte(0xD6EFE1, 0x18382A); case .bleu: teinte(0xDBE7FC, 0x182C4D); case .ambre: teinte(0xFBEACB, 0x45310F)
+        case .violet: teinte(0xE9DFFB, 0x32254F); case .rose: teinte(0xF9DCE9, 0x4A1F35); case .turquoise: teinte(0xD2EFF1, 0x123A3E); case .gris: teinte(0xE1E3E8, 0x2B2E35)
         }
     }
-    var court: String { self == .artiste ? "Artiste" : nom }
-    private static var logos: [Agent: NSImage] = {
-        let noms: [Agent: String] = [.claude: "claude", .gemini: "googlegemini", .mistral: "mistralai"]
-        return noms.compactMapValues { n in
-            let i = Bundle.main.url(forResource: n, withExtension: "svg").flatMap { NSImage(contentsOf: $0) }
-            i?.isTemplate = true
-            return i
-        }
-    }()
-    var logo: NSImage? { Self.logos[self] }
+    var titre: String { rawValue.capitalized }
 }
 
+enum Logos {
+    private static var caches: [String: NSImage] = [:]
+    static func image(_ n: String) -> NSImage? {
+        if let i = caches[n] { return i }
+        let i = Bundle.main.url(forResource: n, withExtension: "svg").flatMap { NSImage(contentsOf: $0) }
+        i?.isTemplate = true
+        caches[n] = i
+        return i
+    }
+}
+
+/// Le symbole choisi pour le membre, sinon le logo de son IA.
 struct Logo: View {
-    var agent: Agent
+    var carte: Carte
     var taille: CGFloat = 32
     var body: some View {
         Group {
-            if let l = agent.logo { Image(nsImage: l).resizable().scaledToFit() }
-            else { Image(systemName: "paintpalette.fill").resizable().scaledToFit() }
+            if let s = carte.symbole { Image(systemName: s).resizable().scaledToFit() }
+            else if let l = carte.logo.flatMap(Logos.image) { Image(nsImage: l).resizable().scaledToFit() }
+            else { Image(systemName: "cloud.fill").resizable().scaledToFit() }
         }
-        .foregroundStyle(agent.couleur).frame(width: taille, height: taille).accessibilityLabel(agent.nom)
+        .foregroundStyle(carte.teinte.couleur).frame(width: taille, height: taille).accessibilityLabel(carte.nom)
     }
 }
 
@@ -102,27 +102,28 @@ struct Touche: ButtonStyle {
 
 /// La signature de l'app : une tranche par IA.
 struct Tranche: View {
-    var agent: Agent, activite: Activite, tokens: Int, part: Double, pause: Bool
+    var membre: Membre, chef = false, activite: Activite, tokens: Int, part: Double, pause: Bool, hauteur: CGFloat = 190
     var body: some View {
         VStack(spacing: 0) {
-            agent.couleur.frame(height: 6)
-            VStack(spacing: 10) {
-                Logo(agent: agent, taille: 34).padding(.top, 14)
-                Text(agent.court).font(.system(size: 13, weight: .semibold)).foregroundStyle(agent.couleur)
+            membre.teinte.couleur.frame(height: 6)
+            VStack(spacing: 8) {
+                Logo(carte: membre.carte, taille: 34).padding(.top, 14)
+                Text(membre.nom).font(.system(size: 13, weight: .semibold)).foregroundStyle(membre.teinte.couleur).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8).frame(height: 32).padding(.horizontal, 4)
                 TimelineView(.periodic(from: .now, by: 1)) { c in
                     VStack(spacing: 5) {
-                        Voyant(couleur: agent.couleur, allume: activite.actif && !pause)
+                        Voyant(couleur: membre.teinte.couleur, allume: activite.actif && !pause)
                         Text(etat).font(.system(size: 11, weight: .medium))
                         Text(depuis(c.date)).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
-                Jauge(niveau: part, couleur: agent.couleur, active: activite.actif && !pause).frame(width: 42, height: 190)
+                Jauge(niveau: part, couleur: membre.teinte.couleur, active: activite.actif && !pause).frame(width: 42, height: hauteur)
                 Text(court(tokens)).font(.system(size: 13, weight: .semibold)).monospacedDigit().padding(.bottom, 12)
             }.frame(maxWidth: .infinity)
         }
-        .background(agent.surface).clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(agent.couleur.opacity(activite.actif ? 1 : 0.45), lineWidth: 1.5) }
-        .help(aide).accessibilityElement(children: .ignore).accessibilityLabel("\(agent.nom), \(etat), \(court(tokens)) tokens")
+        .background(membre.teinte.surface).clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(membre.teinte.couleur.opacity(activite.actif ? 1 : 0.45), lineWidth: 1.5) }
+        .overlay(alignment: .topTrailing) { if chef { Couronne().padding(.top, 11).padding(.trailing, 6) } }
+        .help(aide).accessibilityElement(children: .ignore).accessibilityLabel("\(membre.nom), \(etat), \(court(tokens)) tokens")
     }
     private var etat: String {
         if pause && activite.actif { return "En pause" }
@@ -131,7 +132,9 @@ struct Tranche: View {
     private func depuis(_ d: Date) -> String {
         switch activite { case .attend: " "; case .reflechit(let x), .travaille(_, let x): duree(d.timeIntervalSince(x)) }
     }
-    private var aide: String { if case .travaille(let t, _) = activite { return "\(agent.nom) : \(t)" }; return "\(agent.nom) : \(agent.role)" }
+    private var aide: String { if case .travaille(let t, _) = activite { return "\(membre.nom) : \(t)" }; return "\(membre.nom) : \(membre.role)" }
 }
 
 func duree(_ s: TimeInterval) -> String { let n = max(0, Int(s)); return n < 60 ? "\(n) s" : "\(n / 60) min \(n % 60)" }
+
+struct Couronne: View { var body: some View { Image(systemName: "crown.fill").font(.system(size: 10)).foregroundStyle(Teinte.ambre.couleur).help("Chef d'équipe").accessibilityLabel("Chef d'équipe") } }

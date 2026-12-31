@@ -1,59 +1,58 @@
-<p align="center"><img src="design/logo.png" width="128" alt="Logo d'Équipe : quatre curseurs de console"></p>
+<p align="center"><img src="design/logo.png" width="128" alt="Logo de Régie : quatre curseurs de console"></p>
 
-# Équipe
+# Régie
 
-Une app Mac où quatre IA travaillent ensemble comme des collègues. Tu envoies un message dans un salon, elles en discutent, se partagent les tâches et te livrent le résultat.
+Une app Mac pour composer ta propre équipe d'IA et lui déléguer un projet. Tu envoies un message dans un salon : elles en discutent, se partagent les tâches, relisent le travail des autres et te livrent le résultat.
 
-![Le salon : la conversation à gauche, une tranche de console par IA à droite](design/capture-salon.png)
+**[Télécharger Régie](https://github.com/Andre27aj/Regie/releases/latest/download/Regie.zip)** (macOS 14 ou plus, Apple Silicon et Intel)
 
-| IA | Rôle |
+![Le salon : la conversation à gauche, une tranche de console par membre à droite](design/capture-salon.png)
+
+## Compose ton équipe
+
+Autant d'équipes que tu veux, jusqu'à 8 membres chacune. Pour chaque membre, tu choisis son nom, son rôle, son IA, son modèle, sa couleur, son symbole, et ce qu'il peut faire : rédiger, créer des fichiers, créer ou diriger des images, relire, donner son avis. Tu choisis aussi qui est le chef.
+
+![L'écran Équipes](design/capture-equipes.png)
+
+| IA | Ce qu'il faut |
 |---|---|
-| **Claude** | chef d'équipe : plan, code, décisions, bilan |
-| **Directeur artistique** (un petit modèle Claude) | écrit les prompts d'images et contrôle le résultat |
-| **Gemini** | avis, relecture, images avec Nano Banana, dans ton Chrome |
-| **Mistral** | résumés et premiers jets, en local avec Ollama |
+| **Claude** (Haiku, Sonnet, Opus, Fable) | [Claude Code](https://claude.com/claude-code), connecté à ton compte |
+| **Gemini**, avec les images Nano Banana | Google Chrome connecté à [Gemini](https://gemini.google.com), l'extension Claude pour Chrome et Claude Code |
+| **Gemini** en ligne de commande | l'outil `gemini`, déjà connecté |
+| **Mistral, Qwen, Llama, DeepSeek…** sur ton Mac | [Ollama](https://ollama.com) et le modèle de ton choix, par exemple `ollama pull ministral-3:14b` |
+| **OpenAI, Mistral, OpenRouter, DeepSeek, xAI, Groq, LM Studio…** | une clé, à coller dans les Réglages. Tout service au format OpenAI convient |
 
-- **Un salon par projet**, avec un dossier où l'équipe range son travail.
-- **Tu gardes la main** : pause, arrêt, validation des images, nombre d'appels limité par demande.
-- **Un tableau de bord** : tokens par IA, par jour et par salon, coût estimé, images, échecs.
-- **Prudente** : Claude écrit seulement dans le dossier du projet et n'exécute aucun code.
+Une seule de ces IA suffit pour commencer.
 
-Projet en cours : le passage en 3D dans Roblox Studio n'a pas encore été essayé en vrai.
+## Premier lancement
 
-## Installer
+L'app n'est pas signée par un compte développeur Apple payant, donc macOS la bloque la première fois :
 
-Il faut macOS 14 ou plus, les outils Swift d'Xcode et :
+1. ouvre le `.zip`, glisse **Régie** dans Applications et ouvre-la ;
+2. dans **Réglages Système › Confidentialité et sécurité**, clique sur **Ouvrir quand même**.
 
-1. [Claude Code](https://claude.com/claude-code), connecté à ton compte ;
-2. Google Chrome avec l'extension Claude, connecté à [Gemini](https://gemini.google.com) ;
-3. [Ollama](https://ollama.com), puis le modèle de l'équipe (9 Go) :
+Si tu utilises Gemini, macOS demande aussi si Régie peut contrôler Chrome. Ça lui sert à fermer les pages Gemini qu'elle a ouvertes ; celles ouvertes avant la demande restent.
 
-```bash
-ollama pull ministral-3:14b
-ollama create mistral-equipe -f Modelfile
-```
+## Bon à savoir
 
-Ensuite :
+- **Tu gardes la main :** pause, arrêt, validation des images, nombre d'appels limité par demande.
+- **Fichiers :** l'équipe écrit seulement dans le dossier du projet et n'exécute aucun code.
+- **Clés :** elles sont dans le trousseau de ton Mac, et ne partent qu'en https.
+- **Coût :** les services en ligne facturent chaque appel. Conduire Chrome passe par Claude et consomme beaucoup de tokens (150 000 à 440 000 par échange pendant les essais, surtout du cache).
+- **Conditions de Google :** vérifie que cet usage automatisé de Gemini les respecte.
+- **Pas encore essayé en vrai :** la 3D dans Roblox Studio, les services en ligne avec une clé, et Gemini en ligne de commande.
 
-```bash
-scripts/build.sh
-open dist/Équipe.app
-```
-
-À la première demande faite à Gemini, macOS demande si Équipe peut contrôler Chrome. Ça lui sert à fermer les pages Gemini qu'elle a ouvertes ; les onglets déjà ouverts avant la demande restent.
-
-**À savoir** : piloter Chrome passe par Claude et consomme beaucoup de tokens (150 000 à 320 000 par échange pendant les essais, surtout du cache). Vérifie aussi que cet usage automatisé respecte les conditions de Google.
-
-![Le tableau de bord : un vu-mètre par IA et les tokens par jour](design/capture-dashboard.png)
+![Le tableau de bord : un vu-mètre par membre et les tokens par jour](design/capture-dashboard.png)
 
 ## Pour développer
 
+- `scripts/build.sh` construit `dist/Régie.app` ; `scripts/build.sh public` construit le `.zip` à publier
 - `swift test --disable-swift-testing` : tests du moteur avec de fausses IA
-- `swift run essai image|gemini|mistral|projet "texte"` : essai réel, hors des vrais salons
-- `Equipe --capture <données> <projets> <sortie>` : dessine les écrans en PNG
+- `swift run essai projet|equipe-dev|equipe-locale|image|gemini|local "texte"` : essai réel, hors des vrais salons
+- `Regie --capture <données> <projets> <sortie>` : dessine les écrans en PNG
 
-Le déroulé est dans `Sources/EquipeCore/Moteur.swift` : tri, avis de Gemini, plan, tâches en parallèle (une par IA), relecture croisée avec une correction au plus, bilan. Les appels aux IA sont dans `Fournisseurs.swift`.
+Le déroulé est dans `Sources/RegieCore/Moteur.swift`, les équipes dans `Equipes.swift`, les appels aux IA dans `Fournisseurs.swift`.
 
-Données : `~/Library/Application Support/Equipe`. Projets : `~/Perso/Code/Equipe-projets`.
+Données : `~/Library/Application Support/Regie`. Projets : `~/Regie`, à changer dans les Réglages.
 
-Les logos de Claude, Gemini et Mistral appartiennent à leurs propriétaires. Ce projet n'est affilié à aucun d'eux.
+Les logos des IA appartiennent à leurs propriétaires. Ce projet n'est affilié à aucun d'eux.

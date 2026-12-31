@@ -1,7 +1,7 @@
 import SwiftUI
-import EquipeCore
+import RegieCore
 
-/// Outil de vérification : Equipe --capture <données> <projets> <sortie> dessine les écrans dans des PNG, sans toucher aux vrais salons.
+/// Outil de vérification : Regie --capture <données> <projets> <sortie> dessine les écrans dans des PNG, sans toucher aux vrais salons.
 @MainActor
 enum Capture {
     static func lancer(_ a: [String]) {
@@ -16,14 +16,19 @@ enum Capture {
                 image(Salon(id: p.id).environmentObject(m), 1100, 900, sombre, sortie.appendingPathComponent("salon-\(s).png"))
             }
         }
-        image(Accueil {}, 800, 500, false, sortie.appendingPathComponent("accueil.png"))
+        let cat = Catalogue()
+        Task { await cat.actualiser([]) }
+        RunLoop.main.run(until: Date().addingTimeInterval(2))
+        for s in [false, true] { image(VueEquipes().environmentObject(m).environmentObject(cat), 1060, 820, s, sortie.appendingPathComponent("equipes-\(s ? "sombre" : "clair").png")) }
+        image(Accueil {}.environmentObject(m), 800, 500, false, sortie.appendingPathComponent("accueil.png"))
+        image(VueReglages().environmentObject(m).environmentObject(cat), 560, 560, false, sortie.appendingPathComponent("reglages.png"))
     }
     private static func image<V: View>(_ v: V, _ l: CGFloat, _ h: CGFloat, _ sombre: Bool, _ u: URL) {
         let w = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: l, height: h), styleMask: [.titled], backing: .buffered, defer: false)
         w.appearance = NSAppearance(named: sombre ? .darkAqua : .aqua)
         let vue = NSHostingView(rootView: v.frame(width: l, height: h).background(Color(nsColor: .windowBackgroundColor)))
         w.contentView = vue
-        w.orderBack(nil)
+        w.orderBack(nil); w.makeFirstResponder(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(1.2))
         vue.layoutSubtreeIfNeeded()
         if let r = vue.bitmapImageRepForCachingDisplay(in: vue.bounds) {

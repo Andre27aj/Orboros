@@ -2,11 +2,12 @@ import Foundation
 
 public struct Stockage: Sendable {
     public let racine: URL
-    public let projets: URL
+    private let projetsForces: URL?
+    public var projets: URL { projetsForces ?? URL(fileURLWithPath: (reglages().dossierProjets as NSString).expandingTildeInPath) }
     public init(racine: URL? = nil, projets: URL? = nil) {
         let m = FileManager.default.homeDirectoryForCurrentUser
-        self.racine = racine ?? m.appendingPathComponent("Library/Application Support/Equipe")
-        self.projets = projets ?? m.appendingPathComponent("Perso/Code/Equipe-projets")
+        self.racine = racine ?? m.appendingPathComponent("Library/Application Support/Regie")
+        projetsForces = projets
         try? FileManager.default.createDirectory(at: self.racine.appendingPathComponent("salons"), withIntermediateDirectories: true)
     }
     private func fichier(_ p: UUID) -> URL { racine.appendingPathComponent("salons/\(p.uuidString).json") }
@@ -43,6 +44,13 @@ public struct Stockage: Sendable {
         let h = try FileHandle(forWritingTo: journal); defer { try? h.close() }
         try h.seekToEnd(); try h.write(contentsOf: ligne)
     }
+    private var fichierEquipes: URL { racine.appendingPathComponent("equipes.json") }
+    /// nil au tout premier lancement.
+    public func equipes() -> [Equipe]? {
+        guard let l = try? JSONDecoder().decode([Equipe].self, from: Data(contentsOf: fichierEquipes)), !l.isEmpty else { return nil }
+        return l
+    }
+    public func enregistrer(_ l: [Equipe]) { try? JSONEncoder().encode(l).write(to: fichierEquipes, options: .atomic) }
     public func reglages() -> Reglages {
         (try? JSONDecoder().decode(Reglages.self, from: Data(contentsOf: racine.appendingPathComponent("reglages.json")))) ?? Reglages()
     }

@@ -1,0 +1,480 @@
+import Foundation
+import Combine
+
+public enum Activite: Equatable, Sendable {
+    case attend, reflechit(Date), travaille(String, Date)
+    public var actif: Bool { self != .attend }
+}
+
+@MainActor
+public final class Moteur: ObservableObject {
+    @Published public private(set) var projets: [Projet] = []
+    @Published public private(set) var usages: [Usage] = []
+    @Published public private(set) var activites: [UUID: [UUID: Activite]] = [:]
+    @Published public private(set) var enMarche: Set<UUID> = []
+    @Published public private(set) var enPause: Set<UUID> = []
+    @Published public var reglages: Reglages { didSet { stock.enregistrer(reglages) } }
+
+    @Published public var equipes: [Equipe] { didSet { if equipes != oldValue { stock.enregistrer(equipes) } } }
+
+    public let stock: Stockage
+    private let ia: Fournisseur
+    private var courses: [UUID: Task<Void, Never>] = [:]
+    private var appels: [UUID: Int] = [:]
+    /// Nombre de messages du patron déjà vus par le chef.
+    private var vus: [UUID: Int] = [:]
+    public static let essaisImage = 2
+    public static let tachesMax = 8
+
+    public init(ia: Fournisseur = VraiesIA(), stock: Stockage = Stockage()) {
+        self.ia = ia; self.stock = stock
+        reglages = stock.reglages(); projets = stock.charger(); usages = stock.usages()
+        let l = stock.equipes(); premiereFois = l == nil
+        equipes = l ?? [.polyvalente()]
+    }
+    private let premiereFois: Bool
+    /// Au premier lancement, branche un modèle local s'il y en a un.
+    public func premierLancement(ollama: [String]) {
+        guard premiereFois, stock.equipes() == nil else { return }
+        equipes = [.polyvalente(ollama: ollama)]
+        stock.enregistrer(equipes)
+    }
+
+    // MARK: Accès
+
+    public func projet(_ id: UUID?) -> Projet? { projets.first { $0.id == id } }
+    public func activite(_ membre: UUID, _ p: UUID) -> Activite { activites[p]?[membre] ?? .attend }
+    public func equipe(_ p: UUID) -> Equipe {
+        let voulue = projet(p)?.equipe
+        return equipes.first { $0.id == voulue } ?? equipes.first ?? .polyvalente()
+    }
+    public func changerEquipe(_ e: UUID, _ p: UUID) {
+        guard !enMarche.contains(p), let x = equipes.first(where: { $0.id == e }), equipe(p).id != e else { return }
+        modifier(p) { $0.equipe = e }
+        dire(p, Message(.systeme, "L'équipe « \(x.nom) » prend le relais : \(x.membres.map(\.nom).joined(separator: ", "))."))
+    }
+    private func chef(_ id: UUID) throws -> Membre {
+        guard let c = equipe(id).chef else { throw Erreur.appel("Cette équipe est vide : ajoute un membre dans Équipes.") }
+        return c
+    }
+    private func modifier(_ id: UUID, _ f: (inout Projet) -> Void) {
+        guard let i = projets.firstIndex(where: { $0.id == id }) else { return }
+        f(&projets[i])
+        try? stock.enregistrer(projets[i])
+    }
+    private func modifierTache(_ id: UUID, _ t: UUID, _ f: (inout Tache) -> Void) {
+        modifier(id) { p in if let i = p.taches.firstIndex(where: { $0.id == t }) { f(&p.taches[i]) } }
+    }
+    private func tache(_ id: UUID, _ t: UUID) -> Tache? { projet(id)?.taches.first { $0.id == t } }
+    private func dire(_ id: UUID, _ m: Message) { modifier(id) { $0.messages.append(m) } }
+    private func dire(_ id: UUID, _ a: Carte, _ t: String, image: String? = nil, tache: UUID? = nil) {
+        let t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { dire(id, Message(.agent(a), t, image: image, tache: tache)) }
+    }
+
+    // MARK: Actions du patron
+
+    @discardableResult
+    public func creer(_ nom: String, equipe: UUID? = nil) throws -> UUID {
+        let p = Projet(nom: nom, dossier: try stock.creerDossier(nom).path, equipe: equipe ?? equipes.first?.id)
+        try stock.enregistrer(p)
+        projets.insert(p, at: 0)
+        return p.id
+    }
+    public func oublier(_ id: UUID) {
+        arreter(id)
+        if let p = projet(id) { stock.oublier(p) }
+        projets.removeAll { $0.id == id }
+    }
+    public func envoyer(_ texte: String, _ id: UUID) {
+        dire(id, Message(.moi, texte))
+        demarrer(id) { [weak self] in await self?.boucle(id) }
+    }
+    public func pause(_ id: UUID) { if enPause.contains(id) { enPause.remove(id) } else { enPause.insert(id) } }
+    public func arreter(_ id: UUID) { enPause.remove(id); courses[id]?.cancel() }
+
+    public func valider(_ t: UUID, _ id: UUID) { modifierTache(id, t) { $0.etat = .finie } }
+    public func refaire(_ t: UUID, _ id: UUID, remarque: String) {
+        guard !enMarche.contains(id), let x = tache(id, t) else { return }
+        if !remarque.isEmpty { dire(id, Message(.moi, "« \(x.titre) » : \(remarque)", tache: t)) }
+        vus[id] = nombreDuPatron(id)
+        demarrer(id) { [weak self] in
+            await self?.garde(id) { m in
+                m.modifierTache(id, t) { $0.etat = .aFaire; if !remarque.isEmpty { $0.consigne += "\nRemarque du patron : \(remarque)" } }
+                try await m.faire(t, id)
+            }
+        }
+    }
+    public func passerEn3D(_ t: UUID, _ id: UUID) {
+        guard !enMarche.contains(id), let x = tache(id, t), let f = x.fichier else { return }
+        demarrer(id) { [weak self] in
+            await self?.garde(id) { m in
+                let c = try m.chef(id)
+                let r = try await m.appel(c, id, motif: "3D", travail: "3D : \(x.titre)") { [ia = m.ia] in
+                    try await ia.maillage(image: URL(fileURLWithPath: f), nom: x.titre, membre: c)
+                }
+                m.modifierTache(id, t) { $0.etat = .finie }
+                m.dire(id, c.carte, r.texte, tache: t)
+            }
+        }
+    }
+
+    private func demarrer(_ id: UUID, _ f: @escaping @MainActor () async -> Void) {
+        guard !enMarche.contains(id) else { return }
+        enMarche.insert(id); appels[id] = 0
+        courses[id] = Task { [weak self] in
+            await f()
+            guard let self else { return }
+            enMarche.remove(id); enPause.remove(id); activites[id] = nil; courses[id] = nil
+            // Un message arrivé au tout dernier moment ne doit pas rester sans réponse.
+            if !Task.isCancelled, let v = vus[id], nombreDuPatron(id) > v { demarrer(id) { [weak self] in await self?.boucle(id) } }
+        }
+    }
+    public func attendreFin(_ id: UUID) async { while let c = courses[id] { await c.value } }
+
+    private func garde(_ id: UUID, _ f: @MainActor (Moteur) async throws -> Void) async {
+        do { try await f(self) } catch {
+            vus[id] = nombreDuPatron(id)
+            let stop = error is CancellationError || Task.isCancelled
+            modifier(id) { p in
+                for i in p.taches.indices where [.enCours, .relecture, .aFaire].contains(p.taches[i].etat) {
+                    p.taches[i].etat = .echec; p.taches[i].fin = Date()
+                    p.taches[i].resultat = stop ? "Arrêtée." : error.localizedDescription
+                }
+            }
+            dire(id, Message(.systeme, stop ? "Travail arrêté." : error.localizedDescription))
+        }
+    }
+
+    // MARK: Un appel à une IA (pause, plafond, compteur)
+
+    private func appel(_ a: Membre, _ id: UUID, motif: String, travail: String? = nil, _ f: @escaping @Sendable () async throws -> Reponse) async throws -> Reponse {
+        while enPause.contains(id) { try await Task.sleep(for: .milliseconds(300)) }
+        try Task.checkCancellation()
+        guard appels[id, default: 0] < reglages.appelsMax else { throw Erreur.plafond(reglages.appelsMax) }
+        appels[id, default: 0] += 1
+        activites[id, default: [:]][a.id] = travail.map { .travaille($0, Date()) } ?? .reflechit(Date())
+        defer { activites[id]?[a.id] = .attend }
+        do {
+            let r = try await f()
+            compter(r.usages, id, motif)
+            if let g = r.discussion { modifier(id) { $0.gemini = g } }
+            return r
+        } catch {
+            // Une longue discussion peut se figer : la prochaine demande repartira d'une neuve.
+            if a.ia == .gemini, !(error is CancellationError) { modifier(id) { $0.gemini = nil } }
+            if let e = error as? EchecAvecUsage { compter(e.usages, id, motif) }
+            if !(error is CancellationError) {
+                var u = Usage(a.carte, modele: "échec"); u.ok = false
+                compter([u], id, motif)
+            }
+            throw error
+        }
+    }
+    private func compter(_ l: [Usage], _ id: UUID, _ motif: String) {
+        for u in l {
+            var u = u; u.projet = id; if u.motif.isEmpty { u.motif = motif }
+            usages.append(u); try? stock.ajouter(u)
+        }
+    }
+
+    private func demander<T: Decodable>(_ type: T.Type, _ a: Membre, _ id: UUID, motif: String, consigne: String = "", prompt: String, schema: String, acces: Demande.Acces = .aucun, image: URL? = nil) async throws -> T {
+        guard let p = projet(id) else { throw CancellationError() }
+        let d = Demande(membre: a, systeme: Self.systeme(equipe(id), a) + consigne, prompt: prompt, schema: schema, acces: acces, dossier: p.dossier, image: image, discussion: p.gemini)
+        let r = try await appel(a, id, motif: motif) { [ia] in try await ia.demander(d) }
+        guard let j = r.json, let v = try? JSONDecoder().decode(T.self, from: j) else { throw Erreur.appel("\(a.nom) a rendu une réponse illisible.") }
+        return v
+    }
+
+    // MARK: Le déroulé
+
+    private struct Tri: Decodable { var message: String; var genre: String }
+    private struct Plan: Decodable {
+        struct T: Decodable { var titre: String; var consigne: String; var responsable: String; var genre: String; var depend: [Int]? }
+        var message: String; var style: String?; var taches: [T]
+    }
+    private struct Avis: Decodable { var ok: Bool; var remarque: String }
+    private struct Dessin: Decodable { var message: String; var prompt: String }
+    private struct Texte: Decodable { var message: String }
+    private struct Livraison: Decodable { var message: String; var fichiers: [FichierPropose] }
+
+    /// Ce que chaque membre sait de l'équipe et de lui-même.
+    static func systeme(_ e: Equipe, _ moi: Membre) -> String {
+        let gens = e.membres.map { "- \($0.nom)\($0.id == e.chef?.id ? " (chef d'équipe)" : "")\($0.ia == .ollama ? " (petit modèle local, plutôt lent)" : "") : \($0.role.split(whereSeparator: \.isNewline).joined(separator: " ").coupe(300))" }.joined(separator: "\n")
+        return """
+        Tu fais partie d'une petite équipe d'IA qui discute dans un salon, comme des collègues. Le patron, c'est l'utilisateur.
+        L'équipe (chaque rôle est écrit à la deuxième personne, pour celui qui le porte) :
+        \(gens)
+
+        Tu es \(moi.nom)\(moi.id == e.chef?.id ? ", chef d'équipe : tu tranches et tu répartis" : ""). Ton rôle : \(moi.role)
+        Ton naturel, en français, bref, sans flatterie. Tutoie le patron. Parle toujours en ton nom et jamais à la place d'un collègue ; pour approuver quelqu'un, écris « d'accord avec » suivi de son nom. N'affirme jamais une chose qui n'a pas été faite. Personne dans l'équipe ne peut exécuter du code, publier, payer ou supprimer hors du dossier : si c'est nécessaire, dis au patron ce qu'il doit faire lui-même.
+        """
+    }
+    private static func schema(_ d: [String: Any]) -> String { String(decoding: (try? JSONSerialization.data(withJSONObject: d, options: .sortedKeys)) ?? Data(), as: UTF8.self) }
+
+    static func schemaPlan(_ e: Equipe) -> String {
+        let genres = e.premier(.images) == nil ? ["texte", "fichiers"] : ["texte", "fichiers", "image", "image3d"]
+        let t: [String: Any] = ["type": "object", "required": ["titre", "consigne", "responsable", "genre"], "properties": [
+            "titre": ["type": "string"], "consigne": ["type": "string"], "responsable": ["type": "string", "enum": e.membres.map(\.nom)],
+            "genre": ["type": "string", "enum": genres], "depend": ["type": "array", "items": ["type": "integer"]]] as [String: Any]]
+        return schema(["type": "object", "required": ["message", "taches"], "properties": ["message": ["type": "string"], "style": ["type": "string"], "taches": ["type": "array", "items": t] as [String: Any]] as [String: Any]])
+    }
+
+    /// Celui que le chef a choisi s'il en a le droit, sinon le premier qui l'a, sinon le chef.
+    static func attribuer(_ nom: String, _ g: Genre, _ e: Equipe) -> Membre? {
+        let t: Talent = switch g { case .texte: .texte; case .fichiers: .fichiers; case .image, .image3d: .images }
+        if let m = e.membres.first(where: { $0.nom.compare(nom, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }), m.sait(t) { return m }
+        return e.premier(t) ?? (t == .images ? nil : e.chef)
+    }
+
+    private func nombreDuPatron(_ id: UUID) -> Int { projet(id)?.messages.filter { $0.auteur == .moi }.count ?? 0 }
+
+    private func salon(_ id: UUID, _ n: Int = 16) -> String {
+        guard let p = projet(id) else { return "" }
+        let m = p.messages.suffix(n).map { "\($0.nomAuteur) : \($0.texte.coupe($0.auteur == .moi ? 4000 : 700))" }.joined(separator: "\n")
+        let t = p.taches.suffix(20).map { "- [\($0.etat.titre)] \($0.titre) (\($0.responsable.nom))\($0.fichier.map { " → \($0)" } ?? "")" }.joined(separator: "\n")
+        return "Projet : \(p.nom)\n\(t.isEmpty ? "" : "Tableau des tâches :\n\(t)\n")Salon :\n\(m)"
+    }
+
+    private func boucle(_ id: UUID) async {
+        await garde(id) { m in
+            repeat {
+                m.vus[id] = m.nombreDuPatron(id)
+                try await m.demande(id)
+            } while m.nombreDuPatron(id) > m.vus[id, default: 0]
+        }
+    }
+
+    private func demande(_ id: UUID) async throws {
+        let e = equipe(id), chef = try chef(id)
+        let tri = try await demander(Tri.self, chef, id, motif: "Tri",
+            prompt: salon(id) + "\n\nRéponds au dernier message du patron. genre = « projet » s'il y a quelque chose à produire maintenant (dans ce cas, message = ta première idée en 1 à 3 phrases, l'équipe en débat ensuite) ; « discussion » si une réponse suffit ou s'il manque une information indispensable (alors pose une seule question).",
+            schema: #"{"type":"object","properties":{"message":{"type":"string"},"genre":{"type":"string","enum":["discussion","projet"]}},"required":["message","genre"]}"#)
+        dire(id, chef.carte, tri.message)
+        guard tri.genre == "projet" else { return }
+
+        for m in e.membres where m.sait(.avis) && m.id != chef.id {
+            do {
+                let q = salon(id, 8) + "\n\nDonne ton avis sur la proposition de \(chef.nom) en 4 phrases maximum, depuis ton rôle : ce que tu changerais, un risque, une idée. Ne répète pas ce qu'un collègue a déjà dit. Réponds seulement avec ton message."
+                let r = try await texte(q, m, id, motif: "Débat")
+                dire(id, m.carte, r.texte)
+            } catch let x where !(x is CancellationError) && x as? Erreur != .plafond(reglages.appelsMax) {
+                dire(id, Message(.systeme, "\(m.nom) n'a pas pu donner son avis : \(x.localizedDescription) L'équipe continue."))
+            }
+        }
+
+        let qui = e.membres.map { m in "- \(m.nom) : " + [m.sait(.texte) ? "texte" : nil, m.sait(.fichiers) ? "fichiers" : nil, m.sait(.images) ? "image, image3d" : nil].compactMap { $0 }.joined(separator: ", ") }.filter { !$0.hasSuffix(": ") }.joined(separator: "\n")
+        let images = e.premier(.images) != nil
+        let plan = try await demander(Plan.self, chef, id, motif: "Plan",
+            prompt: salon(id) + """
+
+
+            Tranche le débat et découpe en tâches, le moins possible, \(Self.tachesMax) au maximum. Dans message, annonce ta décision en 1 à 3 phrases.
+            genre : « fichiers » = code ou fichiers à créer ; « texte » = recherche, avis, rédaction\(images ? " ; « image » = une image par tâche ; « image3d » = image d'un objet seul destinée à devenir un modèle 3D" : ". Personne ici ne sait créer d'image : si le patron en veut une, dis-le dans message").
+            Qui peut faire quoi :
+            \(qui)
+            Choisis chaque responsable d'après son rôle. Donne aux petits modèles locaux seulement des tâches courtes. consigne = tout ce qu'il faut savoir, car celui qui la reçoit ne lit pas le salon. depend = numéros (à partir de 0) des tâches précédentes nécessaires. style = fiche de style visuelle courte s'il y a des images, sinon vide. Ne crée pas de tâche de relecture ni de bilan : c'est automatique.
+            """, schema: Self.schemaPlan(e))
+        dire(id, chef.carte, plan.message)
+        var lot: [Tache] = [], places: [Int: UUID] = [:]
+        for (i, t) in plan.taches.prefix(Self.tachesMax).enumerated() {
+            let g = Genre(rawValue: t.genre) ?? .texte
+            guard let m = Self.attribuer(t.responsable, g, e) else {
+                dire(id, Message(.systeme, "« \(t.titre) » est laissée de côté : personne dans l'équipe ne sait créer d'image.")); continue
+            }
+            var x = Tache(titre: t.titre, consigne: t.consigne, responsable: m.carte, genre: g)
+            // Seulement vers une tâche d'avant : pas de boucle possible.
+            x.depend = (t.depend ?? []).filter { $0 >= 0 && $0 < i }.compactMap { places[$0] }
+            places[i] = x.id; lot.append(x)
+        }
+        guard !lot.isEmpty else { return }
+        modifier(id) { p in p.taches += lot; if let s = plan.style, !s.isEmpty { p.style = s } }
+
+        try await executer(lot.map(\.id), id)
+
+        let faites = lot.compactMap { tache(id, $0.id) }.map { "- \($0.titre) (\($0.responsable.nom)) : \($0.etat.titre). \($0.resultat.coupe(500))\($0.fichier.map { " Fichier : \($0)" } ?? "")" }.joined(separator: "\n")
+        let bilan = try await demander(Texte.self, chef, id, motif: "Bilan",
+            prompt: salon(id, 4) + "\n\nRésultats réels :\n\(faites)\n\nFichiers dans le dossier : \(fichiers(id).joined(separator: ", "))\n\nLivre le résultat au patron en quelques phrases : ce qui est prêt, où, ce qui a échoué ou n'a pas été vérifié (le code n'a pas été exécuté), et ce qu'il doit valider.",
+            schema: #"{"type":"object","properties":{"message":{"type":"string"}},"required":["message"]}"#)
+        dire(id, chef.carte, bilan.message)
+    }
+
+    private func texte(_ q: String, _ m: Membre, _ id: UUID, motif: String, travail: String? = nil, acces: Demande.Acces = .aucun) async throws -> Reponse {
+        guard let p = projet(id) else { throw CancellationError() }
+        // Un petit modèle local lit lentement : il ne reçoit que l'essentiel.
+        let d = Demande(membre: m, systeme: Self.systeme(equipe(id), m), prompt: m.ia == .ollama ? q.coupe(12000) : q, acces: acces, dossier: p.dossier, discussion: p.gemini)
+        let r = try await appel(m, id, motif: motif, travail: travail) { [ia] in try await ia.demander(d) }
+        guard !r.texte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Erreur.appel("\(m.nom) a rendu une réponse vide.") }
+        return r
+    }
+
+    /// Le contenu des fichiers texte du projet, pour les IA qui ne savent pas les ouvrir elles-mêmes.
+    func contenus(_ id: UUID, limite: Int = 24000) -> String {
+        guard let p = projet(id) else { return "" }
+        var s = "", saute: [String] = []
+        for f in fichiers(id) {
+            let u = URL(fileURLWithPath: p.dossier).appendingPathComponent(f)
+            let taille = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard taille < 60_000, let c = try? String(contentsOf: u, encoding: .utf8), s.count + c.count < limite else { saute.append(f); continue }
+            s += "\n--- \(f)\n\(c)\n"
+        }
+        return s + (saute.isEmpty ? "" : "\nFichiers non montrés (images ou trop longs) : \(saute.joined(separator: ", "))\n")
+    }
+
+    public func fichiers(_ id: UUID) -> [String] {
+        guard let p = projet(id), let e = FileManager.default.enumerator(at: URL(fileURLWithPath: p.dossier), includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
+        let base = URL(fileURLWithPath: p.dossier).resolvingSymlinksInPath().path + "/"
+        var l: [String] = []
+        for case let u as URL in e where (try? u.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+            l.append(u.resolvingSymlinksInPath().path.replacingOccurrences(of: base, with: ""))
+            if l.count >= 100 { break }
+        }
+        return l.sorted()
+    }
+
+    /// Lance chaque tâche dès que ses dépendances sont prêtes, une seule à la fois par IA.
+    private func executer(_ ids: [UUID], _ id: UUID) async throws {
+        try await withThrowingTaskGroup(of: UUID.self) { g in
+            var lancees = Set<UUID>(), occupes: [UUID: UUID] = [:]
+            while true {
+                for t in ids.compactMap({ tache(id, $0) }) where t.etat == .aFaire && !lancees.contains(t.id) {
+                    let deps = t.depend.compactMap { tache(id, $0) }
+                    if deps.contains(where: { $0.etat == .echec }) {
+                        modifierTache(id, t.id) { $0.etat = .echec; $0.resultat = "Bloquée : une tâche nécessaire a échoué." }
+                        continue
+                    }
+                    guard deps.allSatisfy(\.etat.debloque), !occupes.values.contains(t.responsable.id) else { continue }
+                    lancees.insert(t.id); occupes[t.id] = t.responsable.id
+                    g.addTask { @MainActor in
+                        do { try await self.faire(t.id, id) }
+                        catch let e {
+                            if e is CancellationError { throw e }
+                            if case Erreur.plafond = e { throw e }
+                            self.modifierTache(id, t.id) { $0.etat = .echec; $0.resultat = e.localizedDescription; $0.fin = Date() }
+                            self.dire(id, Message(.systeme, "« \(t.titre) » a échoué : \(e.localizedDescription)", tache: t.id))
+                        }
+                        return t.id
+                    }
+                }
+                if let fini = try await g.next() { occupes[fini] = nil; continue }
+                // Plus rien ne tourne : on s'arrête sauf si un échec vient de libérer un blocage en chaîne.
+                if !ids.contains(where: { tache(id, $0)?.etat == .aFaire }) { break }
+            }
+        }
+    }
+
+    private func faire(_ tid: UUID, _ id: UUID) async throws {
+        guard let t = tache(id, tid) else { return }
+        modifierTache(id, tid) { $0.etat = .enCours; $0.debut = Date(); $0.fin = nil; $0.renvois = 0 }
+        if t.genre == .image || t.genre == .image3d { try await dessiner(tid, id); return }
+        var r = try await produire(t, id, remarque: nil)
+        modifierTache(id, tid) { $0.resultat = r; $0.etat = .relecture }
+        dire(id, t.responsable, t.genre == .texte ? r.coupe(1500) : r, tache: tid)
+        do {
+            guard let (qui, a) = try await relire(t, r, id) else {
+                modifierTache(id, tid) { $0.resultat = r + "\n(Sans relecture : l'équipe n'a qu'un membre.)"; $0.etat = .finie; $0.fin = Date() }
+                return
+            }
+            if !a.ok {
+                dire(id, qui.carte, "Sur « \(t.titre) » : \(a.remarque)", tache: tid)
+                modifierTache(id, tid) { $0.etat = .enCours; $0.renvois = 1 }
+                r = try await produire(t, id, remarque: a.remarque)
+                dire(id, t.responsable, t.genre == .texte ? r.coupe(1500) : r, tache: tid)
+                modifierTache(id, tid) { $0.resultat = r + "\n(Corrigé après relecture, sans deuxième relecture.)" }
+            }
+        } catch let e where !(e is CancellationError) {
+            if case Erreur.plafond = e { throw e }
+            modifierTache(id, tid) { $0.resultat = r + "\n(Relecture impossible : \(e.localizedDescription))" }
+        }
+        modifierTache(id, tid) { $0.etat = .finie; $0.fin = Date() }
+    }
+
+    private func produire(_ t: Tache, _ id: UUID, remarque: String?) async throws -> String {
+        guard let p = projet(id) else { throw CancellationError() }
+        let deps = t.depend.compactMap { tache(id, $0) }.map { "- \($0.titre)\($0.fichier.map { " (fichier \($0))" } ?? "") : \($0.resultat.coupe(1500))" }.joined(separator: "\n")
+        var q = "Projet : \(p.nom)\nTa tâche : \(t.titre)\n\(t.consigne)"
+        if !deps.isEmpty { q += "\n\nRésultats des collègues :\n\(deps)" }
+        if let r = remarque { q += "\n\nTa version précédente :\n\(tache(id, t.id)?.resultat.coupe(3000) ?? "")\n\nUn collègue l'a relue et demande : \(r)\nCorrige." }
+        let moi = try responsable(t, id)
+        if t.genre == .fichiers { return try await fabriquer(q, moi, t, id) }
+        let rep = try await texte(q + "\n\nRends directement le résultat.", moi, id, motif: "Texte", travail: t.titre, acces: .lecture)
+        let f = URL(fileURLWithPath: p.dossier).appendingPathComponent("livrables/\(slug(t.titre))-\(t.id.uuidString.prefix(4)).md")
+        try FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try rep.texte.write(to: f, atomically: true, encoding: .utf8)
+        modifierTache(id, t.id) { $0.fichier = f.path }
+        return rep.texte
+    }
+
+    /// Le membre tel qu'il est réglé maintenant ; il a pu changer d'IA depuis le plan.
+    private func responsable(_ t: Tache, _ id: UUID) throws -> Membre {
+        guard let m = equipe(id).membre(t.responsable.id) else { throw Erreur.appel("\(t.responsable.nom) n'est plus dans l'équipe.") }
+        return m
+    }
+
+    /// Claude écrit lui-même dans le dossier. Les autres rendent leurs fichiers, et l'app les écrit après avoir vérifié chaque chemin.
+    private func fabriquer(_ q: String, _ moi: Membre, _ t: Tache, _ id: UUID) async throws -> String {
+        guard let p = projet(id) else { throw CancellationError() }
+        if moi.ia == .claude {
+            let d = Demande(membre: moi, systeme: Self.systeme(equipe(id), moi) + "\nTu écris uniquement dans le dossier courant. Termine par 1 à 3 phrases pour le salon : ce que tu as créé et ce qui reste incertain.", prompt: q, acces: .ecriture, dossier: p.dossier)
+            return try await appel(moi, id, motif: "Fichiers", travail: t.titre) { [ia] in try await ia.demander(d) }.texte
+        }
+        let d = Demande(membre: moi, systeme: Self.systeme(equipe(id), moi), prompt: q + "\n\nFichiers actuels du projet :\n\(contenus(id, limite: moi.ia == .ollama ? 10000 : 24000))\n\nDonne le contenu complet de chaque fichier à créer ou à remplacer. chemin = relatif au dossier du projet, par exemple « index.html » ou « src/app.js ». message = 1 à 3 phrases pour le salon : ce que tu as créé et ce qui reste incertain.",
+            schema: #"{"type":"object","properties":{"message":{"type":"string"},"fichiers":{"type":"array","items":{"type":"object","properties":{"chemin":{"type":"string"},"contenu":{"type":"string"}},"required":["chemin","contenu"]}}},"required":["message","fichiers"]}"#, dossier: p.dossier, discussion: p.gemini)
+        let r = try await appel(moi, id, motif: "Fichiers", travail: t.titre) { [ia] in try await ia.demander(d) }
+        guard let j = r.json, let l = try? JSONDecoder().decode(Livraison.self, from: j) else { throw Erreur.appel("\(moi.nom) a rendu des fichiers illisibles.") }
+        let (ok, non) = try Ecriture.ecrire(l.fichiers, dans: p.dossier)
+        guard !ok.isEmpty else { throw Erreur.appel("\(moi.nom) n'a rendu aucun fichier utilisable.") }
+        return l.message + "\nFichiers écrits : \(ok.joined(separator: ", "))." + (non.isEmpty ? "" : "\nRefusés, car hors du dossier du projet : \(non.joined(separator: ", ")).")
+    }
+
+    /// L'auteur ne valide jamais son propre travail. nil s'il est seul dans l'équipe.
+    static func relecteur(_ e: Equipe, auteur: UUID) -> Membre? {
+        e.premier(.relecture, sauf: auteur) ?? (e.chef?.id != auteur ? e.chef : nil) ?? e.membres.first { $0.id != auteur }
+    }
+    private func relire(_ t: Tache, _ r: String, _ id: UUID) async throws -> (Membre, Avis)? {
+        guard let qui = Self.relecteur(equipe(id), auteur: t.responsable.id) else { return nil }
+        let preuve = t.genre != .fichiers ? "" : qui.ia == .claude ? "Lis les fichiers du dossier pour vérifier." : "Fichiers du projet :\n\(contenus(id, limite: qui.ia == .ollama ? 10000 : 24000))"
+        let a = try await demander(Avis.self, qui, id, motif: "Relecture", consigne: "\nTu relis le travail d'un collègue avec un œil neuf.",
+            prompt: "Tâche de \(t.responsable.nom) : \(t.titre)\n\(t.consigne)\n\nRésultat annoncé :\n\(r.coupe(8000))\n\n\(preuve) ok=false seulement pour un vrai problème (erreur, oubli, hors sujet), pas pour une question de goût. remarque = quoi corriger, en 2 phrases maximum, vide si ok.",
+            schema: #"{"type":"object","properties":{"ok":{"type":"boolean"},"remarque":{"type":"string"}},"required":["ok","remarque"]}"#, acces: t.genre == .fichiers ? .lecture : .aucun)
+        return (qui, a)
+    }
+
+    private func dessiner(_ tid: UUID, _ id: UUID) async throws {
+        guard let t = tache(id, tid), let p = projet(id) else { return }
+        let peintre = try responsable(t, id), e = equipe(id)
+        guard peintre.sait(.images) else { throw Erreur.appel("\(peintre.nom) ne sait pas créer d'image.") }
+        guard let da = e.premier(.direction) ?? e.chef else { return }
+        var remarque = "", dernier = ""
+        let depart = t.essais
+        for n in 1...Self.essaisImage {
+            let d = try await demander(Dessin.self, da, id, motif: "Prompt d'image", consigne: "\nTu diriges les images de l'équipe : tu écris les prompts pour Nano Banana.",
+                prompt: "Projet : \(p.nom)\nFiche de style : \(p.style.isEmpty ? "à toi de choisir" : p.style)\nImage voulue : \(t.titre)\n\(t.consigne)\n\(t.genre == .image3d ? "Elle servira à créer un modèle 3D : un seul objet entier, vue de trois quarts, fond blanc uni, lumière douce, sans ombre portée, sans texte.\n" : "")\(dernier.isEmpty ? "" : "Prompt précédent : \(dernier)\nDéfaut constaté : \(remarque)\n")prompt = un seul paragraphe précis (sujet, composition, style, couleurs, lumière, fond). message = une phrase en français pour le salon ; \(peintre.nom) lance l'image juste après, inutile de le demander.",
+                schema: #"{"type":"object","properties":{"message":{"type":"string"},"prompt":{"type":"string"}},"required":["message","prompt"]}"#)
+            dernier = d.prompt
+            dire(id, da.carte, d.message + "\n\n*Prompt :* " + d.prompt, tache: tid)
+            // Première demande : Gemini doit savoir pour quel projet il dessine.
+            let contexte = projet(id)?.gemini == nil ? "Contexte du projet « \(p.nom) » : \(p.messages.first { $0.auteur == .moi }?.texte.coupe(600) ?? ""). \(p.style) Image demandée : " : ""
+            let vers = URL(fileURLWithPath: p.dossier).appendingPathComponent("assets/\(slug(t.titre))-\(t.id.uuidString.prefix(4))-v\(depart + n).png")
+            let r = try await appel(peintre, id, motif: "Image", travail: "Image : \(t.titre)") { [ia, g = projet(id)?.gemini] in try await ia.image(contexte + d.prompt, vers: vers, membre: peintre, discussion: g) }
+            modifierTache(id, tid) { $0.essais = depart + n; $0.fichier = r.texte; $0.resultat = "Image créée." }
+            dire(id, peintre.carte, "Voilà « \(t.titre) »" + (n > 1 ? ", version \(n)." : "."), image: r.texte, tache: tid)
+            if n == Self.essaisImage { dire(id, da.carte, "J'ai atteint la limite d'essais, je te laisse juger.", tache: tid); break }
+            modifierTache(id, tid) { $0.etat = .relecture }
+            let a: Avis
+            do {
+                a = try await demander(Avis.self, da, id, motif: "Contrôle d'image",
+                    prompt: "Cette image correspond-elle à la demande ? \(t.titre) : \(t.consigne)\nok=false seulement si l'image est inutilisable : mauvais sujet, objet coupé, texte parasite, déformation flagrante. Un écart de détail avec la consigne reste ok=true, signale-le simplement : le patron juge ensuite. remarque = le défaut en une phrase, ou ce qui est réussi si ok.",
+                    schema: #"{"type":"object","properties":{"ok":{"type":"boolean"},"remarque":{"type":"string"}},"required":["ok","remarque"]}"#, image: URL(fileURLWithPath: r.texte))
+            } catch let e where !(e is CancellationError) {
+                if case Erreur.plafond = e { throw e }
+                dire(id, Message(.systeme, "Image non contrôlée : \(e.localizedDescription)", tache: tid)); break
+            }
+            dire(id, da.carte, a.remarque, tache: tid)
+            if a.ok { break }
+            remarque = a.remarque
+            modifierTache(id, tid) { $0.etat = .enCours }
+        }
+        modifierTache(id, tid) { $0.etat = .aValider; $0.fin = Date() }
+    }
+}

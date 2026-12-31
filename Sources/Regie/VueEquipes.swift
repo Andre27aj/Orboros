@@ -1,0 +1,294 @@
+import SwiftUI
+import RegieCore
+
+/// Les IA réellement disponibles sur ce Mac.
+@MainActor
+final class Catalogue: ObservableObject {
+    @Published var claude = false
+    @Published var chrome = false
+    @Published var geminiCLI = false
+    /// nil si Ollama ne répond pas.
+    @Published var ollama: [String]?
+    @Published var services: [UUID: [String]] = [:]
+    @Published var erreurs: [UUID: String] = [:]
+    static let modelesClaude = ["haiku", "sonnet", "opus", "fable"]
+
+    func actualiser(_ l: [Service]) async {
+        claude = Outils.chemin("claude") != nil
+        chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") != nil
+        geminiCLI = Outils.chemin("gemini") != nil && VraiesIA.geminiConnecte
+        ollama = await VraiesIA.modelesOllama()
+        for s in l { await tester(s) }
+    }
+    func tester(_ s: Service) async {
+        do { services[s.id] = try await VraiesIA.modeles(s); erreurs[s.id] = nil }
+        catch { services[s.id] = nil; erreurs[s.id] = error.localizedDescription }
+    }
+    /// Ce qui empêche ce membre de travailler, en clair.
+    func souci(_ m: Membre, _ l: [Service]) -> String? {
+        switch m.ia {
+        case .claude: return claude ? nil : "Claude Code n'est pas installé sur ce Mac."
+        case .gemini: return !chrome ? "Google Chrome n'est pas installé." : claude ? nil : "Il faut Claude Code pour conduire Chrome."
+        case .geminiCLI: return geminiCLI ? nil : "Lance « gemini » une fois dans le Terminal pour le connecter."
+        case .ollama:
+            guard let o = ollama else { return "Ollama n'est pas lancé." }
+            return m.modele.isEmpty ? "Choisis un modèle." : o.contains(m.modele) ? nil : "« \(m.modele) » n'est pas installé dans Ollama."
+        case .service:
+            guard let s = l.first(where: { $0.id == m.service }) else { return "Choisis un service, ou ajoutes-en un dans les Réglages." }
+            return erreurs[s.id] ?? (m.modele.isEmpty ? "Choisis un modèle." : nil)
+        }
+    }
+}
+
+struct VueEquipes: View {
+    @EnvironmentObject var m: Moteur
+    @EnvironmentObject var cat: Catalogue
+    @State private var choisie: UUID?
+    @State private var membre: UUID?
+    @State private var aSupprimer = false
+
+    private var i: Int { m.equipes.firstIndex { $0.id == choisie } ?? 0 }
+    private var e: Equipe { m.equipes[i] }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                tete
+                tranches
+                if let k = e.membres.firstIndex(where: { $0.id == (membre ?? e.chef?.id) }) {
+                    Fiche(membre: lien(e.membres[k].id), equipe: e, chef: { m.equipes[i].chefID = e.membres[k].id }, retirer: { retirer(e.membres[k].id) }).id(e.membres[k].id)
+                }
+            }.padding(28).frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
+        }
+        .background(Console.fond).navigationTitle("Équipes")
+        // Sans ça, macOS sélectionne le nom de l'équipe dès l'ouverture.
+        .onAppear { DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) } }
+        .toolbar { Button { Task { await cat.actualiser(m.reglages.services) } } label: { Label("Actualiser", systemImage: "arrow.clockwise") }.help("Chercher à nouveau les IA disponibles") }
+        .confirmationDialog("Supprimer l'équipe « \(e.nom) » ?", isPresented: $aSupprimer) {
+            Button("Supprimer", role: .destructive) { let x = i; choisie = nil; membre = nil; m.equipes.remove(at: x) }
+        } message: { Text("Ses salons passeront à la première équipe de la liste.") }
+    }
+
+    private var tete: some View {
+        HStack(spacing: 12) {
+            TextField("Nom de l'équipe", text: .init(get: { e.nom }, set: { m.equipes[i].nom = $0 })).textFieldStyle(.plain).font(.system(size: 26, weight: .bold))
+            Spacer()
+            if m.equipes.count > 1 {
+                Picker("Équipe", selection: .init(get: { e.id }, set: { choisie = $0; membre = nil })) { ForEach(m.equipes) { Text($0.nom.isEmpty ? "Sans nom" : $0.nom).tag($0.id) } }.labelsHidden().fixedSize()
+            }
+            Menu {
+                Button("Polyvalente") { ajouter(.polyvalente(ollama: cat.ollama ?? [])) }
+                Button("Développement") { ajouter(.developpement()) }
+                if let l = Equipe.locale(ollama: cat.ollama ?? []) { Button("100 % local") { ajouter(l) } }
+                Button("À partir de zéro") { ajouter(Equipe(nom: "Nouvelle équipe", membres: [nouveau(pour: nil)])) }
+                Divider()
+                Button("Copier « \(e.nom) »") { ajouter(e.copie()) }
+            } label: { Label("Nouvelle équipe", systemImage: "plus") }.fixedSize()
+            Button { aSupprimer = true } label: { Image(systemName: "trash") }.disabled(m.equipes.count < 2).help(m.equipes.count < 2 ? "Il faut garder au moins une équipe" : "Supprimer cette équipe")
+        }
+    }
+
+    private var tranches: some View {
+        let l = e.membres, max = l.count >= Equipe.membresMax
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: l.count + (max ? 0 : 1) > 6 ? 5 : Swift.max(4, l.count + 1)), spacing: 12) {
+            ForEach(l) { x in
+                Button { membre = x.id } label: { tranche(x) }.buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Nommer chef d'équipe") { m.equipes[i].chefID = x.id }
+                        Button("Retirer de l'équipe") { retirer(x.id) }.disabled(l.count < 2)
+                    }
+            }
+            if !max {
+                Menu {
+                    ForEach(RoleType.tous) { r in Button { brancher(nouveau(pour: r)) } label: { Label(r.nom, systemImage: r.symbole) } }
+                    Divider()
+                    Button("Rôle libre") { brancher(nouveau(pour: nil)) }
+                } label: {
+                    VStack(spacing: 10) { Image(systemName: "plus").font(.system(size: 24, weight: .medium)); Text("Ajouter un membre").font(.system(size: 13, weight: .medium)) }
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(height: 190).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).menuIndicator(.hidden)
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])) }
+            }
+        }
+    }
+
+    private func tranche(_ x: Membre) -> some View {
+        let on = x.id == (membre ?? e.chef?.id), souci = cat.souci(x, m.reglages.services)
+        return VStack(spacing: 0) {
+            x.teinte.couleur.frame(height: 6)
+            VStack(spacing: 9) {
+                Logo(carte: x.carte, taille: 38).padding(.top, 20)
+                Text(x.nom).font(.system(size: 14, weight: .semibold)).foregroundStyle(x.teinte.couleur).lineLimit(2).multilineTextAlignment(.center).frame(height: 36)
+                HStack(spacing: 5) {
+                    if x.symbole != nil, let g = x.carte.logo.flatMap(Logos.image) { Image(nsImage: g).resizable().scaledToFit().frame(width: 11, height: 11) }
+                    Text(x.ia == .gemini ? "Chrome" : x.modele.isEmpty ? "Aucun modèle" : x.modele).lineLimit(1).truncationMode(.middle)
+                }.font(.system(size: 11)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Group {
+                    if souci != nil { Label("Indisponible", systemImage: "exclamationmark.triangle.fill").foregroundStyle(EtatTache.echec.couleur) }
+                    else if x.id == e.chef?.id { Label("Chef d'équipe", systemImage: "crown.fill").foregroundStyle(Teinte.ambre.couleur) }
+                    else { Text(" ") }
+                }.font(.system(size: 11, weight: .medium)).padding(.bottom, 12)
+            }.padding(.horizontal, 8).frame(maxWidth: .infinity)
+        }
+        .frame(height: 190).background(x.teinte.surface).clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(x.teinte.couleur.opacity(on ? 1 : 0.35), lineWidth: on ? 2.5 : 1.5) }
+        .contentShape(Rectangle()).help(souci ?? x.role).accessibilityElement(children: .combine).accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// Retrouve le membre à chaque accès : la liste peut avoir changé entre-temps.
+    private func lien(_ id: UUID) -> Binding<Membre> {
+        .init(get: { e.membre(id) ?? Membre(nom: "", role: "", ia: .claude, teinte: .gris, talents: []) },
+              set: { v in if let k = m.equipes[i].membres.firstIndex(where: { $0.id == id }) { m.equipes[i].membres[k] = v } })
+    }
+    private func ajouter(_ x: Equipe) {
+        var x = x, n = 2; let base = x.nom
+        while m.equipes.contains(where: { $0.nom == x.nom }) { x.nom = "\(base) \(n)"; n += 1 }
+        m.equipes.append(x); choisie = x.id; membre = nil
+    }
+    private func nouveau(pour r: RoleType?) -> Membre {
+        var x = Membre(nom: r?.nom ?? "Nouveau", role: r?.role ?? "", ia: .claude, modele: "sonnet", teinte: .terracotta, symbole: r?.symbole, talents: r?.talents ?? [.texte])
+        if !cat.claude, let l = Equipe.modeleLocal(cat.ollama ?? []) { x.ia = .ollama; x.modele = l }
+        return x
+    }
+    private func brancher(_ x: Membre) {
+        var x = x; x.nom = e.nomLibre(x.nom); x.teinte = e.teinteLibre()
+        m.equipes[i].membres.append(x); membre = x.id
+    }
+    private func retirer(_ id: UUID) {
+        guard e.membres.count > 1 else { return }
+        membre = nil
+        m.equipes[i].membres.removeAll { $0.id == id }
+        if e.chefID == id { m.equipes[i].chefID = e.membres.first?.id }
+    }
+}
+
+struct Fiche: View {
+    @EnvironmentObject var m: Moteur
+    @EnvironmentObject var cat: Catalogue
+    @Binding var membre: Membre
+    let equipe: Equipe
+    var chef: () -> Void, retirer: () -> Void
+    @State private var nom = ""
+    @FocusState private var ecritNom: Bool
+    private static let symboles = ["paintpalette.fill", "chevron.left.forwardslash.chevron.right", "pencil.line", "magnifyingglass", "checkmark.seal", "exclamationmark.bubble", "megaphone.fill", "building.columns.fill", "lightbulb.fill", "chart.bar.fill", "graduationcap.fill", "gamecontroller.fill", "music.note", "globe", "shield.fill"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            membre.teinte.couleur.frame(height: 5)
+            VStack(alignment: .leading, spacing: 20) {
+                if let s = cat.souci(membre, m.reglages.services) { Label(s, systemImage: "exclamationmark.triangle.fill").foregroundStyle(EtatTache.echec.couleur) }
+                HStack(alignment: .top, spacing: 36) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        champ("Nom") { TextField("Nom", text: $nom).textFieldStyle(.roundedBorder).labelsHidden().focused($ecritNom).onSubmit(garderNom) }
+                        champ("IA") { choixIA }
+                        champ("Modèle") { choixModele }
+                        champ("Couleur") {
+                            HStack(spacing: 9) {
+                                ForEach(Teinte.allCases, id: \.self) { t in
+                                    Button { membre.teinte = t } label: {
+                                        Circle().fill(t.couleur).frame(width: 20, height: 20).padding(4).overlay { Circle().strokeBorder(t.couleur, lineWidth: membre.teinte == t ? 2 : 0) }.contentShape(Circle())
+                                    }.buttonStyle(.plain).help(t.titre).accessibilityLabel(t.titre).accessibilityAddTraits(membre.teinte == t ? .isSelected : [])
+                                }
+                            }
+                        }
+                        champ("Symbole") {
+                            LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 8), alignment: .leading, spacing: 6) {
+                                symbole(nil)
+                                ForEach(Self.symboles, id: \.self) { symbole($0) }
+                            }
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 16) {
+                        champ("Rôle, écrit comme si tu lui parlais") {
+                            TextEditor(text: $membre.role).font(.system(size: 13)).scrollContentBackground(.hidden).padding(8).frame(height: 112)
+                                .background(Console.creux, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Rôle")
+                        }
+                        Menu("Reprendre un rôle type") { ForEach(RoleType.tous) { r in Button { membre.role = r.role; membre.talents = r.talents; membre.symbole = r.symbole } label: { Label(r.nom, systemImage: r.symbole) } } }.fixedSize()
+                        champ("Dans l'équipe, ce membre peut") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(Talent.allCases, id: \.self) { t in
+                                    let non = t == .images && membre.ia != .gemini
+                                    Toggle(isOn: .init(get: { membre.sait(t) }, set: { if $0 { membre.talents.insert(t) } else { membre.talents.remove(t) } })) {
+                                        (Text(t.titre) + Text(non ? " (seulement Gemini dans Chrome)" : "").foregroundStyle(.secondary)).frame(maxWidth: .infinity, alignment: .leading)
+                                    }.toggleStyle(.switch).controlSize(.small).tint(membre.teinte.couleur).disabled(non)
+                                }
+                            }
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    if equipe.chef?.id == membre.id { Label("Mène l'équipe : répartit les tâches et te fait le bilan.", systemImage: "crown.fill").font(.callout).foregroundStyle(.secondary) }
+                    else { Button(action: chef) { Label("Nommer chef d'équipe", systemImage: "crown") } }
+                    Spacer()
+                    Button(role: .destructive, action: retirer) { Label("Retirer de l'équipe", systemImage: "minus.circle") }.disabled(equipe.membres.count < 2)
+                }
+            }.padding(22)
+        }
+        .background(Console.rail).clipShape(RoundedRectangle(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Console.trait) }
+        .onAppear { nom = membre.nom }.onDisappear(perform: garderNom)
+        .onChange(of: ecritNom) { if !ecritNom { garderNom() } }
+    }
+
+    private func garderNom() {
+        // Le membre a pu être retiré juste avant.
+        guard equipe.membre(membre.id) != nil else { return }
+        let n = equipe.nomLibre(nom, pour: membre.id); nom = n
+        if membre.nom != n { membre.nom = n }
+    }
+    private func champ<V: View>(_ t: String, @ViewBuilder _ v: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 6) { Text(t).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary); v() }
+    }
+    private func symbole(_ s: String?) -> some View {
+        let on = membre.symbole == s
+        return Button { membre.symbole = s } label: {
+            Group {
+                if let s { Image(systemName: s) }
+                else { var c = membre.carte; let _ = (c.symbole = nil); Logo(carte: c, taille: 15) }
+            }
+            .foregroundStyle(on ? membre.teinte.couleur : .secondary).frame(width: 30, height: 28)
+            .background(on ? membre.teinte.surface : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(s == nil ? "Logo de l'IA" : "Symbole").accessibilityLabel(s ?? "Logo de l'IA").accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    // MARK: IA et modèle
+
+    private enum Source: Hashable { case ia(IA), service(UUID) }
+    private var choixIA: some View {
+        Picker("IA", selection: .init(get: { membre.ia == .service ? membre.service.map(Source.service) ?? .ia(.service) : .ia(membre.ia) }, set: changer)) {
+            ForEach([IA.claude, .gemini, .geminiCLI, .ollama], id: \.self) { Text($0.nom).tag(Source.ia($0)) }
+            if !m.reglages.services.isEmpty { Divider(); ForEach(m.reglages.services) { Text($0.nom).tag(Source.service($0.id)) } }
+            if membre.ia == .service, !m.reglages.services.contains(where: { $0.id == membre.service }) { Text("Service retiré").tag(membre.service.map(Source.service) ?? .ia(.service)) }
+        }.labelsHidden()
+    }
+    private func changer(_ s: Source) {
+        switch s {
+        case .ia(let x):
+            membre.ia = x; membre.service = nil
+            membre.modele = x == .claude ? "sonnet" : x == .ollama ? Equipe.modeleLocal(cat.ollama ?? []) ?? "" : ""
+        case .service(let id): membre.ia = .service; membre.service = id; membre.modele = ""
+        }
+    }
+    @ViewBuilder private var choixModele: some View {
+        switch membre.ia {
+        case .claude: liste(Catalogue.modelesClaude) { $0.capitalized }
+        case .gemini: Text("Celui de ton compte Gemini").foregroundStyle(.secondary)
+        case .geminiCLI: Text("Celui réglé dans gemini").foregroundStyle(.secondary)
+        case .ollama: liste(cat.ollama ?? []) { $0 }
+        case .service:
+            // Certains services proposent des centaines de modèles : on peut écrire son nom ou le choisir.
+            HStack {
+                TextField("Nom du modèle", text: $membre.modele).textFieldStyle(.roundedBorder).labelsHidden()
+                let l = (membre.service.flatMap { cat.services[$0] } ?? []).filter { membre.modele.isEmpty || $0.localizedCaseInsensitiveContains(membre.modele) }
+                Menu("Choisir") { ForEach(l.prefix(60), id: \.self) { x in Button(x) { membre.modele = x } } }.fixedSize().disabled(l.isEmpty)
+            }
+        }
+    }
+    private func liste(_ l: [String], _ titre: @escaping (String) -> String) -> some View {
+        Picker("Modèle", selection: $membre.modele) {
+            ForEach(l, id: \.self) { Text(titre($0)).tag($0) }
+            if !l.contains(membre.modele) { Text(membre.modele.isEmpty ? "Choisis un modèle" : "\(membre.modele) (absent)").tag(membre.modele) }
+        }.labelsHidden()
+    }
+}

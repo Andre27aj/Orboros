@@ -8,57 +8,103 @@ public struct Reponse: Sendable {
     public init(texte: String, json: Data? = nil, usages: [Usage] = []) { self.texte = texte; self.json = json; self.usages = usages }
 }
 
-public struct DemandeClaude: Sendable {
+public struct Demande: Sendable {
     public enum Acces: Sendable { case aucun, lecture, ecriture }
+    public var membre: Membre
     public var systeme: String
     public var prompt: String
-    public var modele: String
+    /// Schéma JSON attendu : la réponse arrive alors dans `Reponse.json`.
     public var schema: String?
+    /// Accès direct au dossier : seul Claude sait s'en servir.
     public var acces: Acces = .aucun
     public var dossier: String
-    public var agent: Agent = .claude
+    public var image: URL?
+    /// Discussion Gemini du projet.
+    public var discussion: String?
+    public init(membre: Membre, systeme: String, prompt: String, schema: String? = nil, acces: Acces = .aucun, dossier: String, image: URL? = nil, discussion: String? = nil) {
+        self.membre = membre; self.systeme = systeme; self.prompt = prompt; self.schema = schema; self.acces = acces; self.dossier = dossier; self.image = image; self.discussion = discussion
+    }
 }
 
 /// Ce que le moteur sait demander aux IA. Remplacé par une fausse équipe dans les tests.
 public protocol Fournisseur: Sendable {
-    func claude(_ d: DemandeClaude) async throws -> Reponse
-    func gemini(_ prompt: String, parChrome: Bool, discussion: String?) async throws -> Reponse
-    func mistral(_ prompt: String, modele: String) async throws -> Reponse
-    func image(_ prompt: String, vers: URL, discussion: String?) async throws -> Reponse
-    func maillage(image: URL, nom: String, modele: String) async throws -> Reponse
+    func demander(_ d: Demande) async throws -> Reponse
+    func image(_ prompt: String, vers: URL, membre: Membre, discussion: String?) async throws -> Reponse
+    func maillage(image: URL, nom: String, membre: Membre) async throws -> Reponse
 }
 
-public final class VraiesIA: Fournisseur {
+public final class VraiesIA: Fournisseur, @unchecked Sendable {
     private let chrome = Verrou(), local = Verrou(), studio = Verrou()
     public init() {}
 
+    /// Les services et leurs clés, lus au moment de l'appel.
+    public var services: @Sendable () -> [Service] = { Stockage().reglages().services }
+
+    public func demander(_ d: Demande) async throws -> Reponse {
+        if d.membre.ia == .claude { return try await claude(d) }
+        guard let s = d.schema else { return try await texte(d, schema: nil) }
+        // Les autres IA n'ont pas toutes un mode JSON : on le demande, on vérifie, et on insiste une fois.
+        var q = d
+        q.prompt += "\n\nRéponds uniquement avec un objet JSON valide, sans texte autour, conforme à ce schéma :\n\(s)"
+        var r = try await texte(q, schema: s)
+        if let j = Self.extraireJSON(r.texte) { r.json = j; return r }
+        q.prompt += "\n\nTa réponse précédente n'était pas un JSON valide. Recommence : seulement l'objet JSON."
+        var r2 = try await texte(q, schema: s)
+        r2.usages = r.usages + r2.usages
+        guard let j = Self.extraireJSON(r2.texte) else { throw EchecAvecUsage(erreur: .appel("\(d.membre.nom) n'a pas su répondre dans le format demandé. Un modèle plus costaud aiderait."), usages: r2.usages) }
+        r2.json = j
+        return r2
+    }
+
+    private func texte(_ d: Demande, schema: String?) async throws -> Reponse {
+        switch d.membre.ia {
+        case .claude: return try await claude(d)
+        case .gemini:
+            guard d.image == nil else { throw Erreur.appel("Gemini ne peut pas recevoir d'image par ce chemin.") }
+            return try await geminiChrome(d.systeme + "\n\n" + d.prompt, d.membre.carte, d.discussion)
+        case .geminiCLI:
+            guard d.image == nil else { throw Erreur.appel("Gemini ne peut pas recevoir d'image par ce chemin.") }
+            return try await geminiCLI(d.systeme + "\n\n" + d.prompt, d.membre.carte)
+        case .ollama: return try await ollama(d, schema: schema)
+        case .service: return try await service(d)
+        }
+    }
+
+    /// L'objet JSON le plus large du texte, avec ou sans bloc de code autour.
+    public static func extraireJSON(_ s: String) -> Data? {
+        guard let a = s.firstIndex(of: "{"), let b = s.lastIndex(of: "}"), a < b else { return nil }
+        let d = Data(s[a...b].utf8)
+        return (try? JSONSerialization.jsonObject(with: d)) is [String: Any] ? d : nil
+    }
+
     // MARK: Claude
 
-    public func claude(_ d: DemandeClaude) async throws -> Reponse {
+    private func claude(_ d: Demande) async throws -> Reponse {
         var args = ["--restricted", d.acces == .ecriture ? "--append-system-prompt" : "--system-prompt", d.systeme]
         switch d.acces {
-        case .aucun: args += ["--tools", ""]
+        case .aucun: args += ["--tools", d.image == nil ? "" : "Read"]
         case .lecture: args += ["--tools", "Read,Glob,Grep"]
         case .ecriture: args += ["--tools", "Read,Write,Edit,Glob,Grep", "--permission-mode", "acceptEdits"]
         }
         if let s = d.schema { args += ["--json-schema", s] }
-        return try await lancerClaude(args, prompt: d.prompt, modele: d.modele, dossier: d.dossier, agent: d.agent, delai: d.acces == .ecriture ? 1200 : 240)
+        let prompt = d.image.map { "Ouvre d'abord l'image \($0.path) avec Read.\n" + d.prompt } ?? d.prompt
+        return try await lancerClaude(args, prompt: prompt, modele: d.membre.modele.isEmpty ? "sonnet" : d.membre.modele, dossier: d.dossier, carte: d.membre.carte, delai: d.acces == .ecriture ? 1200 : 240)
     }
 
-    private func lancerClaude(_ plus: [String], prompt: String, modele: String, dossier: String, agent: Agent, delai: Double) async throws -> Reponse {
+    private func lancerClaude(_ plus: [String], prompt: String, modele: String, dossier: String, carte: Carte, delai: Double) async throws -> Reponse {
         let args = ["-p", "--output-format", "json", "--model", modele, "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"] + plus
         let r = try await Processus.lancer("claude", args, entree: prompt, dossier: dossier, delai: delai)
-        return try Self.lireClaude(r.sortie, erreurs: r.erreurs, agent: agent)
+        return try Self.lireClaude(r.sortie, erreurs: r.erreurs, carte: carte)
     }
 
-    public static func lireClaude(_ data: Data, erreurs: String = "", agent: Agent) throws -> Reponse {
+    public static func lireClaude(_ data: Data, erreurs: String = "", carte: Carte) throws -> Reponse {
         guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Erreur.appel("Claude : " + (erreurs.isEmpty ? String(decoding: data, as: UTF8.self) : erreurs).coupe(300))
         }
         let duree = (j["duration_ms"] as? Double ?? 0) / 1000
         var usages: [Usage] = []
         for (modele, v) in j["modelUsage"] as? [String: [String: Any]] ?? [:] {
-            var u = Usage(agent: agent, modele: modele)
+            var u = Usage(carte, modele: modele)
             u.entree = v["inputTokens"] as? Int ?? 0
             u.sortie = v["outputTokens"] as? Int ?? 0
             u.cacheLu = v["cacheReadInputTokens"] as? Int ?? 0
@@ -75,12 +121,10 @@ public final class VraiesIA: Fournisseur {
 
     // MARK: Gemini
 
-    public func gemini(_ prompt: String, parChrome: Bool, discussion: String? = nil) async throws -> Reponse {
-        if parChrome { return try await geminiChrome(prompt, discussion) }
-        let vide = FileManager.default.temporaryDirectory.appendingPathComponent("equipe-gemini")
+    private func geminiCLI(_ prompt: String, _ carte: Carte) async throws -> Reponse {
+        let vide = FileManager.default.temporaryDirectory.appendingPathComponent("regie-gemini")
         try FileManager.default.createDirectory(at: vide, withIntermediateDirectories: true)
-        guard FileManager.default.fileExists(atPath: Outils.maison + "/.gemini/oauth_creds.json") || ProcessInfo.processInfo.environment["GEMINI_API_KEY"] != nil
-        else { throw Erreur.geminiDeconnecte }
+        guard Self.geminiConnecte else { throw Erreur.geminiDeconnecte }
         let debut = Date()
         let r = try await Processus.lancer("gemini", ["-p", "Réponds à la demande ci-dessus.", "-o", "json", "--skip-trust"], entree: prompt, dossier: vide.path, delai: 180)
         let texte = String(decoding: r.sortie, as: UTF8.self)
@@ -90,7 +134,7 @@ public final class VraiesIA: Fournisseur {
         var usages: [Usage] = []
         for (modele, v) in (j["stats"] as? [String: Any])?["models"] as? [String: [String: Any]] ?? [:] {
             let t = v["tokens"] as? [String: Any] ?? [:]
-            var u = Usage(agent: .gemini, modele: modele)
+            var u = Usage(carte, modele: modele)
             u.cacheLu = t["cached"] as? Int ?? 0
             u.entree = max(0, (t["prompt"] as? Int ?? 0) - u.cacheLu)
             u.sortie = (t["candidates"] as? Int ?? 0) + (t["thoughts"] as? Int ?? 0)
@@ -98,6 +142,10 @@ public final class VraiesIA: Fournisseur {
             usages.append(u)
         }
         return Reponse(texte: rep, usages: usages)
+    }
+
+    public static var geminiConnecte: Bool {
+        FileManager.default.fileExists(atPath: Outils.maison + "/.gemini/oauth_creds.json") || ProcessInfo.processInfo.environment["GEMINI_API_KEY"] != nil
     }
 
     private static let outilsChrome = ["tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "navigate", "computer", "find", "read_page", "get_page_text", "form_input"]
@@ -211,19 +259,19 @@ public final class VraiesIA: Fournisseur {
         let adresse = Self.discussionValide(discussion).map { "Ouvre la discussion existante \($0) et continue dedans, tout en bas." } ?? "Ouvre https://gemini.google.com/app pour une discussion neuve."
         let plat = prompt.split(whereSeparator: \.isNewline).joined(separator: " ").replacingOccurrences(of: "</demande>", with: "")
         let r = try await lancerClaude(["--chrome", "--tools", "", "--allowedTools", Self.outilsChrome, "--permission-mode", "dontAsk", "--append-system-prompt", Self.pilote, "--json-schema", Self.schemaPilote],
-                                       prompt: adresse + " " + consigne + "\n<demande>\(plat)</demande>", modele: "haiku", dossier: NSTemporaryDirectory(), agent: .claude, delai: 420)
+                                       prompt: adresse + " " + consigne + "\n<demande>\(plat)</demande>", modele: "haiku", dossier: NSTemporaryDirectory(), carte: .pilote, delai: 420)
         guard let d = r.json, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { throw Erreur.appel("Gemini (Chrome) : " + r.texte.coupe(300)) }
         let usages = r.usages.map { u in var u = u; u.motif = "Pilotage de Chrome"; return u }
         guard j["ok"] as? Bool == true else { throw EchecAvecUsage(erreur: .appel("Gemini (Chrome) : " + (j["message"] as? String ?? "échec").coupe(300)), usages: usages) }
         return (j, usages)
     }
 
-    private func geminiChrome(_ prompt: String, _ discussion: String?) async throws -> Reponse {
+    private func geminiChrome(_ prompt: String, _ carte: Carte, _ discussion: String?) async throws -> Reponse {
         try await chrome.seul {
             let debut = Date()
             let (j, usages) = try await self.piloter("Envoie cette demande à Gemini, attends la fin de sa réponse, puis mets dans « message » le texte de sa réponse et rien d'autre : mot pour mot, complet, sans phrase d'introduction ni commentaire de ta part. Si ça échoue, message = la raison.", prompt: prompt, discussion: discussion)
             let texte = j["message"] as? String ?? ""
-            var u = Usage(agent: .gemini, modele: "gemini (site)")
+            var u = Usage(carte, modele: "gemini (site)")
             u.entree = prompt.count / 4; u.sortie = texte.count / 4; u.estime = true
             u.duree = Date().timeIntervalSince(debut)
             var r = Reponse(texte: texte, usages: usages + [u])
@@ -232,12 +280,12 @@ public final class VraiesIA: Fournisseur {
         }
     }
 
-    public func image(_ prompt: String, vers: URL, discussion: String? = nil) async throws -> Reponse {
+    public func image(_ prompt: String, vers: URL, membre: Membre, discussion: String?) async throws -> Reponse {
         try await chrome.seul {
             let debut = Date()
             let (j, usages) = try await self.piloter("Demande cette image à Gemini, attends qu'elle soit finie, puis clique sur son bouton de téléchargement en taille réelle et attends quelques secondes. Ne télécharge qu'une image, une seule fois.",
                 prompt: "Génère une image : " + prompt, discussion: discussion)
-            var u = Usage(agent: .gemini, modele: "Nano Banana (site)")
+            var u = Usage(membre.carte, modele: "Nano Banana (site)")
             u.image = true; u.duree = Date().timeIntervalSince(debut)
             guard let f = await Self.attendreImage(depuis: debut) else {
                 u.ok = false
@@ -268,25 +316,34 @@ public final class VraiesIA: Fournisseur {
         return nil
     }
 
-    // MARK: Mistral
+    // MARK: Ollama
 
-    public func mistral(_ prompt: String, modele: String) async throws -> Reponse {
+    public static let ollamaURL = URL(string: "http://127.0.0.1:11434")!
+
+    private func ollama(_ d: Demande, schema: String?) async throws -> Reponse {
         try await local.seul {
-            var q = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/chat")!, timeoutInterval: 600)
+            var q = URLRequest(url: Self.ollamaURL.appendingPathComponent("api/chat"), timeoutInterval: 900)
             q.httpMethod = "POST"
-            q.httpBody = try JSONSerialization.data(withJSONObject: ["model": modele, "stream": false, "messages": [["role": "user", "content": prompt]]] as [String: Any])
-            let d: Data
-            do { d = try await URLSession.shared.data(for: q).0 }
-            catch let e as URLError where e.code == .cannotConnectToHost { throw Erreur.appel("Ollama n'est pas lancé : ouvre l'app Ollama pour réveiller Mistral.") }
+            var moi: [String: Any] = ["role": "user", "content": d.prompt]
+            if let i = d.image { moi["images"] = [try Data(contentsOf: i).base64EncodedString()] }
+            var corps: [String: Any] = ["model": d.membre.modele, "stream": false,
+                                        // Sans ça, certains modèles réfléchissent plusieurs minutes avant une phrase.
+                                        "think": false, "options": ["num_ctx": 32768, "num_predict": 8192, "temperature": 0.3],
+                                        "messages": [["role": "system", "content": d.systeme], moi]]
+            if let s = schema { corps["format"] = try JSONSerialization.jsonObject(with: Data(s.utf8)) }
+            q.httpBody = try JSONSerialization.data(withJSONObject: corps)
+            let r: Data
+            do { r = try await URLSession.shared.data(for: q).0 }
+            catch let e as URLError where e.code == .cannotConnectToHost { throw Erreur.appel("Ollama n'est pas lancé : ouvre l'app Ollama pour réveiller \(d.membre.nom).") }
             catch let e as URLError where e.code == .cancelled { throw CancellationError() }
-            return try Self.lireOllama(d, modele: modele)
+            return try Self.lireOllama(r, membre: d.membre)
         }
     }
 
-    public static func lireOllama(_ d: Data, modele: String) throws -> Reponse {
+    public static func lireOllama(_ d: Data, membre: Membre) throws -> Reponse {
         let j = try JSONSerialization.jsonObject(with: d) as? [String: Any] ?? [:]
-        guard let m = j["message"] as? [String: Any], let texte = m["content"] as? String else { throw Erreur.appel("Mistral : " + (j["error"] as? String ?? "réponse illisible")) }
-        var u = Usage(agent: .mistral, modele: modele)
+        guard let m = j["message"] as? [String: Any], let texte = m["content"] as? String else { throw Erreur.appel("\(membre.nom) : " + (j["error"] as? String ?? "réponse illisible")) }
+        var u = Usage(membre.carte, modele: membre.modele)
         u.entree = j["prompt_eval_count"] as? Int ?? 0
         u.sortie = j["eval_count"] as? Int ?? 0
         u.duree = (j["total_duration"] as? Double ?? 0) / 1e9
@@ -294,9 +351,67 @@ public final class VraiesIA: Fournisseur {
         return Reponse(texte: texte, usages: [u])
     }
 
+    // MARK: Services en ligne
+
+    private func service(_ d: Demande) async throws -> Reponse {
+        guard let s = services().first(where: { $0.id == d.membre.service }) else { throw Erreur.appel("\(d.membre.nom) n'a pas de service : choisis-en un dans Équipes.") }
+        var contenu: Any = d.prompt
+        if let i = d.image {
+            let type = i.pathExtension.lowercased() == "png" ? "png" : "jpeg"
+            contenu = [["type": "text", "text": d.prompt], ["type": "image_url", "image_url": ["url": "data:image/\(type);base64," + (try Data(contentsOf: i).base64EncodedString())]]]
+        }
+        let debut = Date()
+        let j = try await Self.appeler(s, "chat/completions", corps: ["model": d.membre.modele, "messages": [["role": "system", "content": d.systeme], ["role": "user", "content": contenu]]])
+        return try Self.lireService(j, membre: d.membre, duree: Date().timeIntervalSince(debut))
+    }
+
+    public static func lireService(_ d: Data, membre: Membre, duree: Double) throws -> Reponse {
+        let j = try JSONSerialization.jsonObject(with: d) as? [String: Any] ?? [:]
+        guard let c = (j["choices"] as? [[String: Any]])?.first, let texte = (c["message"] as? [String: Any])?["content"] as? String else { throw Erreur.appel("\(membre.nom) a rendu une réponse illisible.") }
+        let t = j["usage"] as? [String: Any] ?? [:]
+        var u = Usage(membre.carte, modele: membre.modele)
+        u.cacheLu = (t["prompt_tokens_details"] as? [String: Any])?["cached_tokens"] as? Int ?? 0
+        u.entree = max(0, (t["prompt_tokens"] as? Int ?? 0) - u.cacheLu)
+        u.sortie = t["completion_tokens"] as? Int ?? 0
+        u.duree = duree
+        return Reponse(texte: texte, usages: [u])
+    }
+
+    private static func appeler(_ s: Service, _ chemin: String, corps: [String: Any]?) async throws -> Data {
+        guard let u = s.url(chemin) else { throw Erreur.appel("L'adresse de \(s.nom) doit commencer par https:// (ou http:// sur ce Mac).") }
+        var q = URLRequest(url: u, timeoutInterval: corps == nil ? 15 : 600)
+        if let k = Trousseau.lire(s.id) { q.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization") }
+        else if !s.local { throw Erreur.appel("Il manque la clé de \(s.nom) : ajoute-la dans les Réglages.") }
+        if let corps { q.httpMethod = "POST"; q.setValue("application/json", forHTTPHeaderField: "Content-Type"); q.httpBody = try JSONSerialization.data(withJSONObject: corps) }
+        do {
+            let (d, r) = try await URLSession.shared.data(for: q)
+            let code = (r as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 401 || code == 403 { throw Erreur.appel("\(s.nom) refuse la clé.") }
+            guard (200..<300).contains(code) else {
+                let m = ((try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["error"] as? [String: Any])?["message"] as? String
+                throw Erreur.appel("\(s.nom) : " + (m ?? "erreur \(code)").coupe(300))
+            }
+            return d
+        } catch let e as URLError where e.code == .cancelled { throw CancellationError() }
+        catch let e as URLError { throw Erreur.appel("\(s.nom) ne répond pas : \(e.localizedDescription)") }
+    }
+
+    // MARK: Ce qui est disponible
+
+    public static func modelesOllama() async -> [String]? {
+        guard let d = try? await URLSession.shared.data(for: URLRequest(url: ollamaURL.appendingPathComponent("api/tags"), timeoutInterval: 4)).0,
+              let l = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["models"] as? [[String: Any]] else { return nil }
+        return l.compactMap { $0["name"] as? String }.map { $0.hasSuffix(":latest") ? String($0.dropLast(7)) : $0 }.sorted()
+    }
+    public static func modeles(_ s: Service) async throws -> [String] {
+        let j = try JSONSerialization.jsonObject(with: try await appeler(s, "models", corps: nil))
+        let l = ((j as? [String: Any])?["data"] ?? j) as? [[String: Any]] ?? []
+        return Set(l.compactMap { $0["id"] as? String }).sorted()
+    }
+
     // MARK: 3D dans Roblox Studio
 
-    public func maillage(image: URL, nom: String, modele: String) async throws -> Reponse {
+    public func maillage(image: URL, nom: String, membre: Membre) async throws -> Reponse {
         let mcp = "/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP"
         guard FileManager.default.isExecutableFile(atPath: mcp) else { throw Erreur.introuvable("Roblox Studio") }
         let outils = ["list_roblox_studios", "store_image", "generate_mesh", "wait_job_finished"].map { "mcp__Roblox_Studio__" + $0 }.joined(separator: ",")
@@ -305,7 +420,7 @@ public final class VraiesIA: Fournisseur {
                 "--allowedTools", outils, "--permission-mode", "dontAsk",
                 "--json-schema", #"{"type":"object","properties":{"ok":{"type":"boolean"},"message":{"type":"string"}},"required":["ok","message"]}"#],
                 prompt: "Dans Roblox Studio déjà ouvert, crée un modèle 3D nommé « \(nom) » à partir de l'image \(image.path) : enregistre l'image avec store_image, puis generate_mesh avec hintImage seul (sans texte), 5000 triangles maximum, segmentation none, et attends la fin. Ne modifie rien d'autre, ne sauvegarde pas et ne publie rien. Si aucun Studio n'est ouvert ou si plusieurs le sont, arrête-toi avec ok=false. Explique le résultat en une phrase dans message.",
-                modele: modele, dossier: image.deletingLastPathComponent().path, agent: .claude, delai: 600)
+                modele: membre.ia == .claude && !membre.modele.isEmpty ? membre.modele : "sonnet", dossier: image.deletingLastPathComponent().path, carte: membre.carte, delai: 600)
             guard let d = r.json, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { throw Erreur.appel("3D : " + r.texte.coupe(300)) }
             let m = j["message"] as? String ?? ""
             guard j["ok"] as? Bool == true else { throw EchecAvecUsage(erreur: .appel("3D : " + m.coupe(300)), usages: r.usages) }
