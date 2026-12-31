@@ -1,0 +1,68 @@
+import Foundation
+
+public struct Stockage: Sendable {
+    public let racine: URL
+    public let projets: URL
+    public init(racine: URL? = nil, projets: URL? = nil) {
+        let m = FileManager.default.homeDirectoryForCurrentUser
+        self.racine = racine ?? m.appendingPathComponent("Library/Application Support/Equipe")
+        self.projets = projets ?? m.appendingPathComponent("Perso/Code/Equipe-projets")
+        try? FileManager.default.createDirectory(at: self.racine.appendingPathComponent("salons"), withIntermediateDirectories: true)
+    }
+    private func fichier(_ p: UUID) -> URL { racine.appendingPathComponent("salons/\(p.uuidString).json") }
+
+    public func charger() -> [Projet] {
+        let f = (try? FileManager.default.contentsOfDirectory(at: racine.appendingPathComponent("salons"), includingPropertiesForKeys: nil)) ?? []
+        return f.filter { $0.pathExtension == "json" }.compactMap { u in
+            guard var p = try? JSONDecoder().decode(Projet.self, from: Data(contentsOf: u)) else { return nil }
+            for i in p.taches.indices where [.enCours, .relecture, .aFaire].contains(p.taches[i].etat) {
+                p.taches[i].etat = .echec; p.taches[i].resultat = "Interrompue à la fermeture de l'app."
+            }
+            return p
+        }.sorted { $0.creation > $1.creation }
+    }
+    public func enregistrer(_ p: Projet) throws { try JSONEncoder().encode(p).write(to: fichier(p.id), options: .atomic) }
+    /// Retire le salon de l'app, sans toucher au dossier du projet.
+    public func oublier(_ p: Projet) { try? FileManager.default.trashItem(at: fichier(p.id), resultingItemURL: nil) }
+
+    public func creerDossier(_ nom: String) throws -> URL {
+        var u = projets.appendingPathComponent(slug(nom)); var n = 2
+        while FileManager.default.fileExists(atPath: u.path) { u = projets.appendingPathComponent("\(slug(nom))-\(n)"); n += 1 }
+        try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+
+    private var journal: URL { racine.appendingPathComponent("consommation.jsonl") }
+    public func usages() -> [Usage] {
+        guard let d = try? Data(contentsOf: journal) else { return [] }
+        return d.split(separator: 10).compactMap { try? JSONDecoder().decode(Usage.self, from: Data($0)) }
+    }
+    public func ajouter(_ u: Usage) throws {
+        let ligne = try JSONEncoder().encode(u) + Data([10])
+        if !FileManager.default.fileExists(atPath: journal.path) { try ligne.write(to: journal); return }
+        let h = try FileHandle(forWritingTo: journal); defer { try? h.close() }
+        try h.seekToEnd(); try h.write(contentsOf: ligne)
+    }
+    public func reglages() -> Reglages {
+        (try? JSONDecoder().decode(Reglages.self, from: Data(contentsOf: racine.appendingPathComponent("reglages.json")))) ?? Reglages()
+    }
+    public func enregistrer(_ r: Reglages) { try? JSONEncoder().encode(r).write(to: racine.appendingPathComponent("reglages.json"), options: .atomic) }
+}
+
+public struct Resume: Equatable, Sendable {
+    public var entree = 0, sortie = 0, cacheLu = 0, cacheEcrit = 0, appels = 0, echecs = 0, images = 0
+    public var cout = 0.0, duree = 0.0
+    public var vitesse: Double?
+    public var estime = false
+    public var total: Int { entree + sortie + cacheLu + cacheEcrit }
+    public init(_ l: [Usage]) {
+        for u in l {
+            entree += u.entree; sortie += u.sortie; cacheLu += u.cacheLu; cacheEcrit += u.cacheEcrit
+            appels += 1; cout += u.cout; duree += u.duree
+            if !u.ok { echecs += 1 } else if u.image { images += 1 }
+            if u.estime { estime = true }
+        }
+        let v = l.compactMap(\.vitesse)
+        if !v.isEmpty { vitesse = v.reduce(0, +) / Double(v.count) }
+    }
+}

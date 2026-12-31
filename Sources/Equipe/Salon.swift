@@ -1,0 +1,208 @@
+import SwiftUI
+import EquipeCore
+
+struct Salon: View {
+    @EnvironmentObject var m: Moteur
+    let id: UUID
+    @State private var texte = ""
+    @State private var panneau = true
+    @State private var aRefaire: Tache?
+    @State private var remarque = ""
+    @FocusState private var saisie: Bool
+
+    private var p: Projet { m.projet(id) ?? Projet(nom: "", dossier: "/") }
+    private var marche: Bool { m.enMarche.contains(id) }
+    private var pause: Bool { m.enPause.contains(id) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            conversation
+            if panneau {
+                Rectangle().fill(Console.trait).frame(width: 1)
+                Panneau(id: id).frame(width: 372)
+            }
+        }
+        .background(Console.fond)
+        .navigationTitle(p.nom)
+        .navigationSubtitle(pause ? "En pause" : marche ? "L'équipe travaille" : "")
+        .toolbar {
+            if marche {
+                Button { m.pause(id) } label: { Label(pause ? "Reprendre" : "Pause", systemImage: pause ? "play.fill" : "pause.fill") }.help(pause ? "Reprendre" : "Mettre en pause après l'étape en cours")
+                Button { m.arreter(id) } label: { Label("Arrêter", systemImage: "stop.fill") }.help("Tout arrêter maintenant")
+            }
+            Button { NSWorkspace.shared.open(URL(fileURLWithPath: p.dossier)) } label: { Label("Dossier", systemImage: "folder") }.help("Ouvrir le dossier du projet")
+            Button { panneau.toggle() } label: { Label("Console", systemImage: "slider.vertical.3") }.help("Afficher ou masquer la console")
+        }
+        .onAppear { saisie = true }
+        .alert("Refaire « \(aRefaire?.titre ?? "") »", isPresented: .init(get: { aRefaire != nil }, set: { if !$0 { aRefaire = nil } })) {
+            TextField("Ce qu'il faut changer", text: $remarque)
+            Button("Refaire") { if let t = aRefaire { m.refaire(t.id, id, remarque: remarque) }; remarque = "" }
+            Button("Annuler", role: .cancel) { remarque = "" }
+        }
+    }
+
+    private var conversation: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { s in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 24) {
+                        if p.messages.isEmpty { vide }
+                        ForEach(p.messages) { x in Ligne(message: x, tache: validation(x), occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }) }
+                        ForEach(Agent.allCases.filter { m.activite($0, id).actif }) { a in EnTrain(agent: a, activite: m.activite(a, id), pause: pause) }
+                        Color.clear.frame(height: 1).id("bas")
+                    }.padding(.horizontal, 28).padding(.vertical, 26).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
+                }
+                .defaultScrollAnchor(.bottom)
+                .onChange(of: p.messages.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
+            }
+            Rectangle().fill(Console.trait).frame(height: 1)
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField(marche ? "Ajoute une remarque, l'équipe la lira après son travail en cours" : "Écris à l'équipe", text: $texte, axis: .vertical)
+                    .textFieldStyle(.plain).lineLimit(1...8).focused($saisie).font(.system(size: 14))
+                    .onSubmit(envoyer).padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(Console.creux, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(saisie ? Agent.gemini.couleur : Console.trait, lineWidth: saisie ? 1.5 : 1) }
+                Button("Envoyer", action: envoyer).buttonStyle(Touche(couleur: Agent.gemini.couleur)).disabled(vierge)
+            }.padding(16)
+        }.frame(minWidth: 380)
+    }
+
+    private var vide: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Que doit faire l'équipe ?").font(.system(size: 26, weight: .bold))
+            Text("Par exemple : « Fais 5 objets 3D pour mon jeu Roblox, style cartoon très coloré ».").font(.system(size: 14)).foregroundStyle(.secondary)
+        }.padding(.vertical, 40)
+    }
+    private var vierge: Bool { texte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private func envoyer() { guard !vierge else { return }; m.envoyer(texte.trimmingCharacters(in: .whitespacesAndNewlines), id); texte = "" }
+    /// Les boutons n'apparaissent que sous la dernière image de la tâche.
+    private func validation(_ x: Message) -> Tache? {
+        guard let i = x.image, let t = p.taches.first(where: { $0.id == x.tache }), t.fichier == i, t.etat == .aValider || t.etat == .finie || t.etat == .echec else { return nil }
+        return t
+    }
+}
+
+struct Ligne: View {
+    let message: Message
+    let tache: Tache?
+    let occupe: Bool
+    var valider: (Tache) -> Void, refaire: (Tache) -> Void, troisD: (Tache) -> Void
+    @State private var prompt = false
+
+    var body: some View {
+        if message.auteur == .systeme {
+            Label(message.texte, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).textSelection(.enabled).padding(.leading, 48)
+        } else {
+            HStack(alignment: .top, spacing: 16) {
+                if case .agent(let a) = message.auteur { Logo(agent: a) }
+                else { Image(systemName: "person.crop.circle.fill").resizable().frame(width: 32, height: 32).foregroundStyle(.secondary).accessibilityHidden(true) }
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text(message.auteur == .moi ? "Toi" : message.nomAuteur).font(.system(size: 14, weight: .semibold))
+                        Text(message.date, format: .dateTime.hour().minute()).font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    let morceaux = message.texte.components(separatedBy: "\n\n*Prompt :* ")
+                    Text(Self.riche(morceaux[0])).font(.system(size: 14)).lineSpacing(4).textSelection(.enabled)
+                    if morceaux.count > 1 {
+                        DisclosureGroup("Voir le prompt", isExpanded: $prompt) {
+                            Text(morceaux[1]).font(.system(size: 12)).lineSpacing(3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                        }.font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    if let i = message.image { Vignette(chemin: i).padding(.top, 8) }
+                    if let t = tache { boutons(t).padding(.top, 10) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+    @ViewBuilder private func boutons(_ t: Tache) -> some View {
+        HStack(spacing: 12) {
+            if t.etat == .aValider { Button { valider(t) } label: { Label("Valider", systemImage: "checkmark.circle.fill") }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A))) }
+            else if t.etat == .finie { Label("Validée", systemImage: "checkmark.circle.fill").fontWeight(.semibold).foregroundStyle(Agent.artiste.couleur) }
+            Button { refaire(t) } label: { Label("Refaire", systemImage: "arrow.clockwise") }.buttonStyle(Touche(couleur: teinte(0xC4502F, 0xC9523A))).disabled(occupe)
+            if t.genre == .image3d && t.etat == .finie { Button { troisD(t) } label: { Label("Créer en 3D dans Roblox Studio", systemImage: "cube.fill") }.buttonStyle(Touche(couleur: teinte(0x1F63DB, 0x2A6BDB))).disabled(occupe) }
+        }
+    }
+    static func riche(_ s: String) -> AttributedString {
+        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+}
+
+struct Vignette: View {
+    let chemin: String
+    @State private var image: NSImage?
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10)).frame(maxWidth: 520, maxHeight: 420, alignment: .leading)
+                    .onTapGesture { NSWorkspace.shared.open(URL(fileURLWithPath: chemin)) }.help("Ouvrir l'image")
+                    .accessibilityLabel("Image créée par Gemini")
+            } else { Label("Image introuvable", systemImage: "photo").foregroundStyle(.secondary) }
+        }.onAppear { image = NSImage(contentsOfFile: chemin) }
+    }
+}
+
+struct EnTrain: View {
+    let agent: Agent, activite: Activite, pause: Bool
+    var body: some View {
+        HStack(spacing: 16) {
+            Logo(agent: agent)
+            Voyant(couleur: agent.couleur, allume: !pause)
+            Text(texte).font(.system(size: 14)).foregroundStyle(.secondary)
+        }
+    }
+    private var texte: String {
+        if pause { return "\(agent.nom) est en pause" }
+        if case .travaille(let t, _) = activite { return "\(agent.nom) travaille : \(t)" }
+        return "\(agent.nom) réfléchit"
+    }
+}
+
+struct Panneau: View {
+    @EnvironmentObject var m: Moteur
+    let id: UUID
+    var body: some View {
+        let taches = m.projet(id)?.taches ?? []
+        let conso = Dictionary(grouping: m.usages.filter { $0.projet == id }, by: \.agent).mapValues { $0.reduce(0) { $0 + $1.total } }
+        let total = max(1, conso.values.reduce(0, +))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 8) {
+                    ForEach(Agent.allCases) { a in
+                        Tranche(agent: a, activite: m.activite(a, id), tokens: conso[a] ?? 0, part: Double(conso[a] ?? 0) / Double(total), pause: m.enPause.contains(id))
+                    }
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack { Text("Tâches").font(.system(size: 14, weight: .semibold)); Spacer()
+                        if !taches.isEmpty { Text("\(taches.filter { $0.etat == .finie }.count) sur \(taches.count)").monospacedDigit().foregroundStyle(.secondary) } }
+                    if taches.isEmpty { Text("Claude les ajoutera ici.").foregroundStyle(.secondary) }
+                    ForEach(taches.reversed()) { ligne($0) }
+                }
+            }.padding(16)
+        }.background(Console.rail)
+    }
+    private func ligne(_ t: Tache) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2).fill(t.responsable.couleur).frame(width: 4, height: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t.titre).font(.system(size: 13)).lineLimit(2)
+                Text(t.responsable.nom).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 6)
+            Label(t.etat.titre, systemImage: t.etat.icone).font(.system(size: 11, weight: .medium)).foregroundStyle(t.etat.couleur)
+            if t.etat == .echec { Button { m.refaire(t.id, id, remarque: "") } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).disabled(m.enMarche.contains(id)).help("Relancer") }
+        }
+        .contentShape(Rectangle()).help(t.resultat.coupe(400))
+        .contextMenu { if let f = t.fichier { Button("Montrer le fichier") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: f)]) } } }
+    }
+}
+
+extension EtatTache {
+    var icone: String {
+        switch self {
+        case .aFaire: "circle"; case .enCours: "circle.dotted"; case .relecture: "eye"; case .aValider: "hand.raised.fill"; case .finie: "checkmark.circle.fill"; case .echec: "exclamationmark.triangle.fill"
+        }
+    }
+    var couleur: Color {
+        switch self { case .finie: Agent.artiste.couleur; case .echec: teinte(0xC0281F, 0xFF6B60); case .aValider: Agent.mistral.couleur; case .enCours, .relecture: Agent.gemini.couleur; case .aFaire: .secondary }
+    }
+}

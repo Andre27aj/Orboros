@@ -1,0 +1,35 @@
+import SwiftUI
+import EquipeCore
+
+/// Outil de vérification : Equipe --capture <données> <projets> <sortie> dessine les écrans dans des PNG, sans toucher aux vrais salons.
+@MainActor
+enum Capture {
+    static func lancer(_ a: [String]) {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let m = Moteur(stock: Stockage(racine: URL(fileURLWithPath: a[0]), projets: URL(fileURLWithPath: a[1])))
+        let sortie = URL(fileURLWithPath: a[2])
+        for sombre in [false, true] {
+            let s = sombre ? "sombre" : "clair"
+            image(Dashboard().environmentObject(m), 980, 1150, sombre, sortie.appendingPathComponent("dashboard-\(s).png"))
+            if let p = m.projets.first {
+                image(Salon(id: p.id).environmentObject(m), 1100, 900, sombre, sortie.appendingPathComponent("salon-\(s).png"))
+            }
+        }
+        image(Accueil {}, 800, 500, false, sortie.appendingPathComponent("accueil.png"))
+    }
+    private static func image<V: View>(_ v: V, _ l: CGFloat, _ h: CGFloat, _ sombre: Bool, _ u: URL) {
+        let w = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: l, height: h), styleMask: [.titled], backing: .buffered, defer: false)
+        w.appearance = NSAppearance(named: sombre ? .darkAqua : .aqua)
+        let vue = NSHostingView(rootView: v.frame(width: l, height: h).background(Color(nsColor: .windowBackgroundColor)))
+        w.contentView = vue
+        w.orderBack(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.2))
+        vue.layoutSubtreeIfNeeded()
+        if let r = vue.bitmapImageRepForCachingDisplay(in: vue.bounds) {
+            vue.cacheDisplay(in: vue.bounds, to: r)
+            try? r.representation(using: .png, properties: [:])?.write(to: u)
+        }
+        w.orderOut(nil)
+    }
+}
