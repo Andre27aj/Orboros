@@ -14,6 +14,8 @@ final class Catalogue: ObservableObject {
     @Published var mac = Detection.Resultat()
     /// nil tant qu'on n'a pas vérifié.
     @Published var connexions: Set<Connexion>?
+    @Published var claudeConnecte: Bool?
+    func verifierClaude() async { claudeConnecte = claude ? await GitHub.claudeConnecte() : nil }
     private var verifieLe = Date.distantPast
     func verifier() async {
         guard Date().timeIntervalSince(verifieLe) > 120 else { return }

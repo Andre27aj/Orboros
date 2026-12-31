@@ -43,6 +43,15 @@ enum Capture {
             }
         }
         for s in [false, true] { image(VueEquipes().environmentObject(m).environmentObject(cat), 1060, 1320, s, sortie.appendingPathComponent("equipes-\(s ? "sombre" : "clair").png")) }
+        Task { await cat.verifierClaude() }; RunLoop.main.run(until: Date().addingTimeInterval(1))
+        var e = Envoi(projet: UUID(), auteur: recrue.membre.carte, sorte: .issue); e.depot = "moi/mon-jeu"; e.titre = "Le boss de l'étage 12 est trop long"; e.corps = "Le combat dure 6 minutes en moyenne, contre 2 pour les autres étages.\n\nProposition : baisser sa vie de 30 %."; e.visible = true
+        var f = Envoi(projet: UUID(), auteur: recrue.membre.carte, sorte: .drive); f.fichiers = ["docs/histoire.md", "images/potion.png"]
+        for s in [false, true] {
+            let n = s ? "sombre" : "clair"
+            image(VStack(spacing: 20) { CarteEnvoi(envoi: e, projet: "Mon jeu") { _ in }; CarteEnvoi(envoi: f, projet: "Mon jeu") { _ in } }.padding(20), 700, 560, s, sortie.appendingPathComponent("envoi-\(n).png"))
+            image(MiseEnRoute {}.environmentObject(m).environmentObject(cat), 860, 620, s, sortie.appendingPathComponent("route-\(n).png"))
+            image(MiseEnRoute {}.environmentObject(m).environmentObject(Catalogue()), 860, 760, s, sortie.appendingPathComponent("route-vide-\(n).png"))
+        }
         image(Accueil {}.environmentObject(m), 800, 500, false, sortie.appendingPathComponent("accueil.png"))
         image(VueReglages().environmentObject(m).environmentObject(cat).environmentObject(Majeur()), 560, 640, false, sortie.appendingPathComponent("reglages.png"))
     }

@@ -18,6 +18,7 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
     func note(_ s: String) { v.withLock { journal.append(s) } }
     var fichiers = #"[{"chemin":"src/a.js","contenu":"1"},{"chemin":"../dehors.txt","contenu":"x"}]"#
     var demandes: [Demande] = []
+    var envois = #"{"envois":[]}"#
     var rangement = "", lectures: [String] = [], fiche = ""
     func demander(_ d: Demande) async throws -> Reponse {
         var u = Usage(d.membre.carte, modele: d.membre.modele); u.entree = 10; u.sortie = 5
@@ -25,6 +26,7 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
         if v.withLock({ pannes > 0 ? { pannes -= 1; return true }() : false }) { await enPanne(); throw Erreur.appel("coupé") }
         if lent { try await Task.sleep(for: .seconds(20)) }
         func j(_ s: String) -> Reponse { Reponse(texte: s, json: Data(s.utf8), usages: [u]) }
+        if d.schema?.contains("\"envois\"") == true { note("envoi"); return j(envois) }
         guard let s = d.schema else {
             if d.membre.ia == .gemini {
                 note("gemini"); if geminiEnPanne { throw Erreur.geminiDeconnecte }
@@ -828,5 +830,98 @@ final class DetourageTests: XCTestCase {
     }
     func testDegradeNEstPasUni() throws {
         let i = NSBitmapImageRep(data: Dessins.rond(degrade: true))!.cgImage!; XCTAssertNil(try Detourage.fondUni(i))
+    }
+}
+
+final class Appels: @unchecked Sendable {
+    private let v = NSLock(); private var l: [(String, String, [String: String]?)] = []
+    var tous: [(String, String, [String: String]?)] { v.withLock { l } }
+    var ecrits: [(String, String, [String: String]?)] { tous.filter { $0.0 != "GET" } }
+    func note(_ m: String, _ c: String, _ x: [String: String]?) { v.withLock { l.append((m, c, x)) } }
+}
+
+@MainActor
+final class EnvoiTests: XCTestCase {
+    var ia: FausseIA!, m: Moteur!, id: UUID!, tmp: URL!, gh: Appels!
+    let f = FileManager.default
+    override func setUp() async throws {
+        tmp = f.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        ia = FausseIA(); ia.genre = "discussion"; gh = Appels()
+        m = Moteur(ia: ia, stock: Stockage(racine: tmp.appendingPathComponent("a"), projets: tmp.appendingPathComponent("p")))
+        var x = Membre(nom: "Chef", role: "r", ia: .claude, modele: "sonnet", teinte: .bleu, talents: [.texte]); x.ecritures = [.github, .drive]
+        m.equipes = [Equipe(nom: "T", membres: [x])]; m.reglages.proposerTests = false
+        let g = gh!, d = tmp.appendingPathComponent("drive")
+        m.apiGitHub = { a, c, x in
+            g.note(a, c, x)
+            if c.contains("absent") { throw Erreur.appel("404") }
+            if a == "GET", c == "repos/moi/jeu" { return ["private": true, "default_branch": "main"] }
+            if a == "GET", c == "repos/moi/public" { return ["private": false, "default_branch": "main"] }
+            if c.contains("/git/ref/heads/") { return ["object": ["sha": "abc"]] }
+            if a == "GET" { throw Erreur.appel("404") }
+            return ["html_url": "https://github.com/x/1"]
+        }
+        m.racineDrive = { d }
+        id = try m.creer("Mon: jeu/1")
+        for (c, s) in ["a.md": "salut", "src/b.js": "b", ".env": "S=1", "cle.pem": "P"] { let u = URL(fileURLWithPath: m.projet(id)!.dossier).appendingPathComponent(c); try f.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try s.write(to: u, atomically: true, encoding: .utf8) }
+    }
+    override func tearDown() async throws { try? f.removeItem(at: tmp) }
+    func proposer(_ s: String, _ e: String) async throws -> Envoi {
+        ia.envois = #"{"envois":["# + e + "]}"; try m.envoyer(s, id)
+        for _ in 0..<200 where m.envois.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        return try XCTUnwrap(m.envois.first)
+    }
+    let issue = #"{"sorte":"issue","depot":"moi/jeu","titre":"Bug","corps":"détail"}"#
+    func testRienNePartSansAccord() async throws {
+        let e = try await proposer("crée une issue sur github", issue)
+        XCTAssertEqual(gh.ecrits.count, 0); XCTAssertFalse(e.visible)
+        m.decider(e.id, false); await m.attendreFin(id)
+        XCTAssertEqual(gh.ecrits.count, 0); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "Rien n'a été envoyé.")
+    }
+    func testInterrompreNEnvoieRien() async throws {
+        _ = try await proposer("crée une issue sur github", issue); m.arreter(id); await m.attendreFin(id)
+        XCTAssertEqual(gh.ecrits.count, 0); XCTAssertTrue(m.envois.isEmpty)
+    }
+    func testIssueEnvoyeeUneSeuleFois() async throws {
+        let e = try await proposer("crée une issue sur github", issue); m.decider(e.id, true); m.decider(e.id, true); await m.attendreFin(id)
+        XCTAssertEqual(gh.ecrits.map(\.1), ["repos/moi/jeu/issues"]); XCTAssertEqual(gh.ecrits[0].2, ["title": "Bug", "body": "détail"])
+    }
+    func testFichiersSurUneBrancheAPart() async throws {
+        let e = try await proposer("envoie les fichiers sur mon dépôt github", #"{"sorte":"fichiers","depot":"moi/public","titre":"Ajout","corps":"c","fichiers":["a.md","src/b.js",".env","cle.pem","../x","absent.txt"]}"#)
+        XCTAssertEqual(e.fichiers, ["a.md", "src/b.js"], "ni caché, ni secret, ni dehors"); XCTAssertTrue(e.visible)
+        m.decider(e.id, true); await m.attendreFin(id)
+        let b = "orboros-" + e.id.uuidString.prefix(8).lowercased()
+        XCTAssertEqual(gh.ecrits.map(\.1), ["repos/moi/public/git/refs", "repos/moi/public/contents/a.md", "repos/moi/public/contents/src/b.js", "repos/moi/public/pulls"])
+        XCTAssertEqual(gh.ecrits[0].2?["ref"], "refs/heads/" + b)
+        for x in gh.ecrits.filter({ $0.0 == "PUT" }) { XCTAssertEqual(x.2?["branch"], b) }
+        XCTAssertEqual(gh.ecrits[3].2?["base"], "main"); XCTAssertEqual(gh.ecrits[3].2?["head"], b)
+    }
+    func testDriveSansRemplacer() async throws {
+        for _ in 0..<2 { let e = try await proposer("mets le fichier dans mon drive", #"{"sorte":"drive","fichiers":["a.md"]}"#); m.decider(e.id, true); await m.attendreFin(id) }
+        let l = try f.contentsOfDirectory(atPath: tmp.path + "/drive/Orboros/Mon  jeu 1").sorted()
+        XCTAssertEqual(l, ["a 2.md", "a.md"]); XCTAssertEqual(gh.tous.count, 0)
+    }
+    func testSansDroitNiDemandeAucunEnvoi() async throws {
+        try m.envoyer("quels sont mes dépôts github", id); await m.attendreFin(id); XCTAssertFalse(ia.journal.contains("envoi"))
+        m.equipes[0].membres[0].ecritures = nil; ia.envois = #"{"envois":["# + issue + "]}"
+        let n = try m.creer("Autre"); try m.envoyer("crée une issue sur github", n); await m.attendreFin(n)
+        XCTAssertFalse(ia.journal.contains("envoi")); XCTAssertEqual(gh.tous.count, 0)
+    }
+    func testDepotIntrouvable() async throws {
+        ia.envois = #"{"envois":[{"sorte":"issue","depot":"moi/absent","titre":"t"},{"sorte":"issue","depot":"../user","titre":"t"}]}"#
+        try m.envoyer("crée une issue sur github", id); await m.attendreFin(id); XCTAssertEqual(gh.ecrits.count, 0); XCTAssertTrue(m.envois.isEmpty)
+    }
+    func testConnecteursSeulementSiUtiles() async throws {
+        m.equipes[0].membres[0].connexions = [.drive, .agenda]
+        try m.envoyer("bonjour", id); await m.attendreFin(id); XCTAssertEqual(ia.demandes.last!.connexions, [])
+        try m.envoyer("cherche dans mon drive", id); await m.attendreFin(id); XCTAssertTrue(ia.demandes.contains { $0.connexions == [.drive] })
+    }
+    func testMasquesGardentLesOutilsDeLecture() {
+        let l = Connexion.masques([.drive]); XCTAssertTrue(l.contains("mcp__claude_ai_Notion")); XCTAssertFalse(l.contains("mcp__claude_ai_Google_Drive"))
+        for o in Connexion.allCases.flatMap(\.outils) { XCTAssertFalse(Connexion.superflus.contains(o), o) }
+    }
+    func testEquipeAdaptee() {
+        m.disponibles = []; XCTAssertNil(m.equipeAdaptee())
+        m.disponibles = [Trouvee(.ollama, "ministral-3:14b", titre: "m")]; XCTAssertTrue(m.equipeAdaptee()!.membres.allSatisfy { $0.ia == .ollama })
+        m.disponibles = [Trouvee(.claude, titre: "Claude")]; let e = m.equipeAdaptee()!; XCTAssertTrue(e.membres.contains { $0.ia == .claude }); XCTAssertFalse(e.membres.contains { $0.ia == .gemini || $0.ia == .ollama })
     }
 }

@@ -181,12 +181,18 @@ struct ChoixConnexions: View {
                         if v { Task { await cat.verifier() } }
                     })) { (Text(c.nom) + Text(non ? " (seulement avec Claude)" : "").foregroundStyle(.secondary)).frame(maxWidth: .infinity, alignment: .leading) }
                         .toggleStyle(.switch).controlSize(.small).tint(membre.teinte.couleur).disabled(non)
+                    if c.ecritPossible {
+                        Toggle(isOn: .init(get: { membre.peutEcrire(c) }, set: { v in var l = membre.ecritures ?? []; if v { l.insert(c) } else { l.remove(c) }; membre.ecritures = l.isEmpty ? nil : l })) {
+                            Text(c == .github ? "Proposer d'y écrire (issues, commentaires, fichiers)" : "Proposer d'y copier des fichiers").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                        }.toggleStyle(.switch).controlSize(.small).tint(membre.teinte.couleur).padding(.leading, 16)
+                        if c == .drive, membre.peutEcrire(c), !Connexion.drivePret { Text("Installe l'app Google Drive pour Mac et connecte-toi.").font(.system(size: 11)).foregroundStyle(EtatTache.echec.couleur).padding(.leading, 16) }
+                    }
                     if on, let l = cat.connexions, !l.contains(c) {
                         Text(c == .github ? "Pas connecté. Lance « gh auth login » dans le Terminal." : "Pas connecté. Ajoute \(c.nom) dans les connecteurs de ton compte, sur claude.ai.").font(.system(size: 11)).foregroundStyle(EtatTache.echec.couleur).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
-            Text("Lecture seule : il ne peut rien modifier, envoyer ni supprimer. Ce qu'il lit est transmis à son IA et peut être cité dans le salon.").font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Il lit sans rien pouvoir modifier. Pour écrire, il te montre d'abord l'envoi exact, et rien ne part sans ton accord. Ce qu'il lit est transmis à son IA et peut être cité dans le salon.").font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.task { if !membre.acces.isEmpty { await cat.verifier() } }
     }
 }

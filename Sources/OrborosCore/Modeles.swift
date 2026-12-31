@@ -173,6 +173,8 @@ public struct Reglages: Codable, Equatable, Sendable {
     public var proposerTests = true
     /// Les petites demandes se font sans débat ni bilan.
     public var modeRapide = true
+    /// Le guide de départ a été vu.
+    public var guideVu = false
     /// Le chef peut proposer de nouveaux membres pour un projet.
     public var recrutement = true
     public init() {}
@@ -184,6 +186,7 @@ public struct Reglages: Codable, Equatable, Sendable {
         appelsMax = try c.decodeIfPresent(Int.self, forKey: .appelsMax) ?? appelsMax
         proposerTests = try c.decodeIfPresent(Bool.self, forKey: .proposerTests) ?? proposerTests
         modeRapide = try c.decodeIfPresent(Bool.self, forKey: .modeRapide) ?? modeRapide
+        guideVu = try c.decodeIfPresent(Bool.self, forKey: .guideVu) ?? guideVu
         recrutement = try c.decodeIfPresent(Bool.self, forKey: .recrutement) ?? recrutement
         alerteTokensJour = try c.decodeIfPresent(Int.self, forKey: .alerteTokensJour) ?? alerteTokensJour
     }

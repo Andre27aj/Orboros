@@ -36,6 +36,17 @@ do {
         let id = try await m.creer("Essai"); try await m.envoyer("@Claude " + a[3], id); await m.attendreFin(id)
         for y in await m.projet(id)!.messages.dropFirst() { print("[\(y.nomAuteur)] \(y.texte.coupe(700))") }
         for u in await m.usages { print(u.motif, u.total, String(format: "%.1fs", u.duree), u.ok) }
+    case "envoi":
+        // essai envoi "demande" : prépare un vrai envoi, l'affiche et le refuse toujours. Rien ne part.
+        var x = Trouvee(.claude, titre: "Claude").membre; x.modele = "haiku"; x.ecritures = [.github, .drive]
+        let m = await Moteur(stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
+        await MainActor.run { [x] in m.equipes = [Equipe(nom: "T", membres: [x])] }
+        let id = try await m.creer("Essai"); try "# Notes".write(toFile: await m.projet(id)!.dossier + "/notes.md", atomically: true, encoding: .utf8)
+        try await m.envoyer(a[2], id)
+        let veille = Task { @MainActor in while !Task.isCancelled { for e in m.envois { print("PROPOSÉ", e.sorte.rawValue, e.depot, "public:", e.visible, "|", e.titre, "|", e.corps.coupe(300), "|", e.fichiers); m.decider(e.id, false) }; try? await Task.sleep(for: .milliseconds(100)) } }
+        await m.attendreFin(id); veille.cancel()
+        for y in await m.projet(id)!.messages.dropFirst() { print("[\(y.nomAuteur)] \(y.texte.coupe(500))") }
+        for u in await m.usages { print(u.motif, u.total, String(format: "%.1fs", u.duree), u.ok) }
     case "installer":
         let m = await Moteur(stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
         print("taille", try await Ollama.taille(a[2]) ?? 0); try await m.installer(a[2]); print("installé")

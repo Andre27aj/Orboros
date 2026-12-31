@@ -82,6 +82,7 @@ struct Salon: View {
                         ForEach(m.equipe(id).membres.filter { m.activite($0.id, id).actif }) { a in EnTrain(membre: a, activite: m.activite(a.id, id), pause: pause) }
                         ForEach(m.accords.filter { $0.projet == id }) { a in CarteAccord(accord: a) { m.repondre(a.id, $0, toujours: $1) }.padding(.leading, 48) }
                         ForEach(m.candidats.filter { $0.projet == id }) { c in CarteRecrue(candidat: c, chef: m.equipe(id).chef?.nom ?? "Le chef") { m.decider(c.id, $0, $1) }.padding(.leading, 48) }
+                        ForEach(m.envois.filter { $0.projet == id }) { e in CarteEnvoi(envoi: e, projet: p.nom) { m.decider(e.id, $0) }.padding(.leading, 48) }
                         if marche { ForEach(m.installations.sorted { $0.key < $1.key }, id: \.key) { k, v in ProgresModele(modele: k, avance: v).padding(.leading, 48) } }
                         if !marche { decisions.padding(.leading, 48) }
                         Color.clear.frame(height: 1).id("bas")
@@ -89,6 +90,7 @@ struct Salon: View {
                 }
                 .defaultScrollAnchor(.bottom)
                 .onChange(of: m.accords.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
+                .onChange(of: m.envois.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
                 .onChange(of: m.candidats.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
                 .onChange(of: marche) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
                 .onChange(of: p.messages.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }

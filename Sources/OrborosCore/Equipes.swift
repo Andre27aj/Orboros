@@ -60,6 +60,8 @@ public struct Membre: Codable, Hashable, Identifiable, Sendable {
     public var talents: Set<Talent>
     /// Ce qu'il peut consulter hors du projet.
     public var connexions: Set<Connexion>?
+    /// Où il peut proposer d'envoyer quelque chose.
+    public var ecritures: Set<Connexion>?
     public init(nom: String, role: String, ia: IA, modele: String = "", service: UUID? = nil, teinte: Teinte, symbole: String? = nil, talents: Set<Talent>) {
         self.nom = nom; self.role = role; self.ia = ia; self.modele = modele; self.service = service; self.teinte = teinte; self.symbole = symbole; self.talents = talents
     }

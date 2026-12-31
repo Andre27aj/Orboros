@@ -18,7 +18,7 @@ struct OrborosApp: App {
     }
 }
 
-extension Notification.Name { static let ouvrirSalon = Notification.Name("ouvrirSalon"); static let renommerSalon = Notification.Name("renommerSalon"); static let nouveauSalon = Notification.Name("nouveauSalon") }
+extension Notification.Name { static let ouvrirSalon = Notification.Name("ouvrirSalon"); static let renommerSalon = Notification.Name("renommerSalon"); static let nouveauSalon = Notification.Name("nouveauSalon"); static let miseEnRoute = Notification.Name("miseEnRoute") }
 
 enum Ecran: Hashable { case dashboard, equipes, memoire, salon(UUID) }
 
@@ -28,6 +28,7 @@ struct Racine: View {
     @State private var ecran: Ecran?
     @State private var equipe: UUID?
     @State private var creation = false
+    @State private var guide = false
     @State private var nom = ""
     @State private var erreur: String?
     @State private var source: URL?
@@ -49,7 +50,7 @@ struct Racine: View {
                             Spacer()
                             if m.enPause.contains(p.id) { Image(systemName: "pause.fill").foregroundStyle(.secondary) }
                             else { ForEach(m.equipe(p.id).membres.filter { m.activite($0.id, p.id).actif }) { Voyant(couleur: $0.teinte.couleur, allume: true) } }
-                            if m.accords.contains(where: { $0.projet == p.id }) || m.candidats.contains(where: { $0.projet == p.id }) { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(Teinte.ambre.couleur).help("Ton accord est demandé") }
+                            if m.accords.contains(where: { $0.projet == p.id }) || m.candidats.contains(where: { $0.projet == p.id }) || m.envois.contains(where: { $0.projet == p.id }) { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(Teinte.ambre.couleur).help("Ton accord est demandé") }
                             if !m.enMarche.contains(p.id), p.taches.contains(where: { $0.etat == .aValider }) { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(Teinte.ambre.couleur).help("Quelque chose à valider") }
                         }
                         .tag(Ecran.salon(p.id))
@@ -70,12 +71,14 @@ struct Racine: View {
                 }.padding(12)
             }
         } detail: {
+            if m.premierDepart && !m.reglages.guideVu || guide { MiseEnRoute { guide = false } } else {
             switch ecran {
             case .dashboard: Dashboard()
             case .equipes: VueEquipes()
             case .memoire: VueMemoire()
             case .salon(let id): if m.projet(id) != nil { Salon(id: id).id(id) } else { Accueil { creation = true } }
             case nil: Accueil { creation = true }
+            }
             }
         }
         .onChange(of: cat.trouvees, initial: true) { m.disponibles = cat.trouvees.filter { $0.souci == nil } }
@@ -96,6 +99,8 @@ struct Racine: View {
         }
         .onAppear { if ecran == nil, let p = m.projets.first { ecran = .salon(p.id) } }
         .onReceive(NotificationCenter.default.publisher(for: .nouveauSalon)) { _ in creation = true }
+        .onReceive(NotificationCenter.default.publisher(for: .miseEnRoute)) { _ in guide = true }
+        .onChange(of: ecran) { guide = false }
         .onReceive(NotificationCenter.default.publisher(for: .renommerSalon)) { n in
             let id = n.object as? UUID ?? { if case .salon(let x) = ecran { x } else { nil } }()
             if let p = m.projet(id) { nouveauNom = p.nom; aRenommer = p.id }
@@ -193,6 +198,7 @@ struct VueReglages: View {
                 Text("N'importe quel service au format OpenAI. Tes clés restent dans le trousseau de ton Mac. Attention : ces services facturent chaque appel sur ton compte.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             }
             SectionMaj()
+            Section("Aide") { LabeledContent("Quelles IA sont prêtes sur ce Mac ?") { Button("Revoir la mise en route") { NotificationCenter.default.post(name: .miseEnRoute, object: nil) } } }
             Section("Projets") {
                 LabeledContent("Dossier des nouveaux projets") { HStack { Text(m.reglages.dossierProjets).lineLimit(1).truncationMode(.middle); Button("Choisir…", action: choisir) } }
             }

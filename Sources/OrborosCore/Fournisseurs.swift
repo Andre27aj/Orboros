@@ -99,6 +99,7 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
         case .ecriture: args += ["--tools", "Read,Write,Edit,Glob,Grep" + plus, "--permission-mode", "acceptEdits"]
         }
         if !connectes.isEmpty {
+            args += ["--disallowedTools", Connexion.masques(connectes).joined(separator: ",")]
             args += ["--allowedTools", connectes.flatMap(\.outils).sorted().joined(separator: ",")]
             if d.acces != .ecriture { args += ["--permission-mode", "dontAsk"] }
         }
@@ -109,7 +110,7 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
 
     private func lancerClaude(_ plus: [String], prompt: String, modele: String, dossier: String, carte: Carte, delai: Double, connecteurs: Bool = false) async throws -> Reponse {
         let args = ["-p", "--output-format", "json", "--model", modele, "--setting-sources", ""] + (connecteurs ? [] : ["--strict-mcp-config"]) + ["--no-session-persistence"] + plus
-        let r = try await Processus.lancer("claude", args, entree: prompt, dossier: dossier, delai: delai, variables: connecteurs ? ["ENABLE_CLAUDEAI_MCP_SERVERS": "true", "MCP_CONNECTION_NONBLOCKING": "0"] : [:])
+        let r = try await Processus.lancer("claude", args, entree: prompt, dossier: dossier, delai: delai, variables: connecteurs ? ["ENABLE_CLAUDEAI_MCP_SERVERS": "true", "MCP_CONNECTION_NONBLOCKING": "0", "ENABLE_TOOL_SEARCH": "auto"] : [:])
         return try Self.lireClaude(r.sortie, erreurs: r.erreurs, carte: carte)
     }
 
