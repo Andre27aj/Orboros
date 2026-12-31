@@ -1,5 +1,5 @@
 import SwiftUI
-import RegieCore
+import OrborosCore
 
 // Le style « console » conçu avec Gemini (design/maquette-*.jpeg) : une conversation calme, et quatre tranches de table de mixage.
 

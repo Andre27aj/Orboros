@@ -1,5 +1,5 @@
 import SwiftUI
-import RegieCore
+import OrborosCore
 
 /// Les IA réellement disponibles sur ce Mac.
 @MainActor

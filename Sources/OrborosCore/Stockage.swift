@@ -6,7 +6,7 @@ public struct Stockage: Sendable {
     public var projets: URL { projetsForces ?? URL(fileURLWithPath: (reglages().dossierProjets as NSString).expandingTildeInPath) }
     public init(racine: URL? = nil, projets: URL? = nil) {
         let m = FileManager.default.homeDirectoryForCurrentUser
-        self.racine = racine ?? m.appendingPathComponent("Library/Application Support/Regie")
+        self.racine = racine ?? m.appendingPathComponent("Library/Application Support/Orboros")
         projetsForces = projets
         try? FileManager.default.createDirectory(at: self.racine.appendingPathComponent("salons"), withIntermediateDirectories: true)
     }

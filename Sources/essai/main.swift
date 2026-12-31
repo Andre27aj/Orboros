@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import RegieCore
+import OrborosCore
 // Essais réels, hors de l'app et de ses vrais salons.
 let a = CommandLine.arguments
 guard a.count > 2 else { print("essai gemini|local|image|onglets|projet|equipe-locale|equipe-dev \"texte\""); exit(2) }

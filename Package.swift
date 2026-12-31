@@ -1,13 +1,13 @@
 // swift-tools-version:6.0
 import PackageDescription
 let package = Package(
-    name: "Regie",
+    name: "Orboros",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "RegieCore"),
-        .executableTarget(name: "Regie", dependencies: ["RegieCore"]),
-        .executableTarget(name: "essai", dependencies: ["RegieCore"]),
-        .testTarget(name: "RegieCoreTests", dependencies: ["RegieCore"]),
+        .target(name: "OrborosCore"),
+        .executableTarget(name: "Orboros", dependencies: ["OrborosCore"]),
+        .executableTarget(name: "essai", dependencies: ["OrborosCore"]),
+        .testTarget(name: "OrborosCoreTests", dependencies: ["OrborosCore"]),
     ],
     swiftLanguageModes: [.v5]
 )

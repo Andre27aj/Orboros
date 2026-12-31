@@ -122,7 +122,7 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
     // MARK: Gemini
 
     private func geminiCLI(_ prompt: String, _ carte: Carte) async throws -> Reponse {
-        let vide = FileManager.default.temporaryDirectory.appendingPathComponent("regie-gemini")
+        let vide = FileManager.default.temporaryDirectory.appendingPathComponent("orboros-gemini")
         try FileManager.default.createDirectory(at: vide, withIntermediateDirectories: true)
         guard Self.geminiConnecte else { throw Erreur.geminiDeconnecte }
         let debut = Date()

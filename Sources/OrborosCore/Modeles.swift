@@ -94,7 +94,7 @@ public struct Usage: Codable, Identifiable, Equatable, Sendable {
 public struct Reglages: Codable, Equatable, Sendable {
     public var services: [Service] = []
     /// Où sont rangés les nouveaux projets.
-    public var dossierProjets = "~/Regie"
+    public var dossierProjets = "~/Orboros"
     public var appelsMax = 40
     public var alerteTokensJour = 10_000_000
     public init() {}

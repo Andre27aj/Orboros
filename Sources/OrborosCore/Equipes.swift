@@ -176,7 +176,7 @@ public struct Service: Codable, Hashable, Identifiable, Sendable {
 }
 
 public enum Trousseau {
-    private static func base(_ id: UUID) -> [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: "com.ajoaquim.regie", kSecAttrAccount: id.uuidString] }
+    private static func base(_ id: UUID) -> [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: "com.ajoaquim.orboros", kSecAttrAccount: id.uuidString] }
     public static func lire(_ id: UUID) -> String? {
         var q = base(id), r: CFTypeRef?
         q[kSecReturnData] = true

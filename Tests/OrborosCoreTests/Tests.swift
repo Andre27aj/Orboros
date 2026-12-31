@@ -1,5 +1,5 @@
 import XCTest
-@testable import RegieCore
+@testable import OrborosCore
 
 final class FausseIA: Fournisseur, @unchecked Sendable {
     let v = NSLock()
@@ -183,7 +183,7 @@ final class LectureTests: XCTestCase {
         let c = e.copie(); XCTAssertNotEqual(c.id, e.id); XCTAssertEqual(c.chef?.nom, "Claude"); XCTAssertTrue(Set(c.membres.map(\.id)).isDisjoint(with: e.membres.map(\.id)))
         XCTAssertEqual(Equipe.polyvalente(ollama: ["qwen3.5", "ministral-3:14b"]).membres.last?.modele, "ministral-3:14b"); XCTAssertNil(Equipe.locale(ollama: []))
     }
-    func testReglagesAnciens() throws { XCTAssertEqual(try JSONDecoder().decode(Reglages.self, from: Data(#"{"appelsMax":10}"#.utf8)).dossierProjets, "~/Regie") }
+    func testReglagesAnciens() throws { XCTAssertEqual(try JSONDecoder().decode(Reglages.self, from: Data(#"{"appelsMax":10}"#.utf8)).dossierProjets, "~/Orboros") }
     func testFermetureOnglets() {
         let s = VraiesIA.scriptOnglets(fermerSauf: ["12", "34", "5\" & (do shell script \"x\")"])
         XCTAssertTrue(s.contains(#"{"12", "34"}"#)); XCTAssertFalse(s.contains("do shell script"))

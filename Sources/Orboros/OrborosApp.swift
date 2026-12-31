@@ -1,11 +1,11 @@
 import SwiftUI
-import RegieCore
+import OrborosCore
 
-struct RegieApp: App {
+struct OrborosApp: App {
     @StateObject private var m = Moteur()
     @StateObject private var cat = Catalogue()
     var body: some Scene {
-        Window("Régie", id: "principale") {
+        Window("Orboros", id: "principale") {
             Racine().environmentObject(m).environmentObject(cat).frame(minWidth: 980, minHeight: 560)
         }
         .defaultSize(width: 1320, height: 820)

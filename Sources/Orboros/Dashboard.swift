@@ -1,6 +1,6 @@
 import SwiftUI
 import Charts
-import RegieCore
+import OrborosCore
 
 struct Dashboard: View {
     @EnvironmentObject var m: Moteur

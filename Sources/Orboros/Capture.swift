@@ -1,7 +1,7 @@
 import SwiftUI
-import RegieCore
+import OrborosCore
 
-/// Outil de vérification : Regie --capture <données> <projets> <sortie> dessine les écrans dans des PNG, sans toucher aux vrais salons.
+/// Outil de vérification : Orboros --capture <données> <projets> <sortie> dessine les écrans dans des PNG, sans toucher aux vrais salons.
 @MainActor
 enum Capture {
     static func lancer(_ a: [String]) {

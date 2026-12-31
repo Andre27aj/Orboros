@@ -1,5 +1,5 @@
 import SwiftUI
-import RegieCore
+import OrborosCore
 
 struct Salon: View {
     @EnvironmentObject var m: Moteur

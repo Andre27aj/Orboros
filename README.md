@@ -1,10 +1,10 @@
-<p align="center"><img src="design/logo.png" width="128" alt="Logo de Régie : quatre curseurs de console"></p>
+<p align="center"><img src="design/logo.png" width="128" alt="Logo d'Orboros : un serpent de métal qui se mord la queue, aux segments lumineux des quatre couleurs"></p>
 
-# Régie
+# Orboros
 
 Une app Mac pour composer ta propre équipe d'IA et lui déléguer un projet. Tu envoies un message dans un salon : elles en discutent, se partagent les tâches, relisent le travail des autres et te livrent le résultat.
 
-**[Télécharger Régie](https://github.com/Andre27aj/Regie/releases/latest/download/Regie.zip)** (macOS 14 ou plus, Apple Silicon et Intel)
+**[Télécharger Orboros](https://github.com/Andre27aj/Orboros/releases/latest/download/Orboros.zip)** (macOS 14 ou plus, Apple Silicon et Intel)
 
 ![Le salon : la conversation à gauche, une tranche de console par membre à droite](design/capture-salon.png)
 
@@ -28,10 +28,10 @@ Une seule de ces IA suffit pour commencer.
 
 L'app n'est pas signée par un compte développeur Apple payant, donc macOS la bloque la première fois :
 
-1. ouvre le `.zip`, glisse **Régie** dans Applications et ouvre-la ;
+1. ouvre le `.zip`, glisse **Orboros** dans Applications et ouvre-la ;
 2. dans **Réglages Système › Confidentialité et sécurité**, clique sur **Ouvrir quand même**.
 
-Si tu utilises Gemini, macOS demande aussi si Régie peut contrôler Chrome. Ça lui sert à fermer les pages Gemini qu'elle a ouvertes ; celles ouvertes avant la demande restent.
+Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ça lui sert à fermer les pages Gemini qu'elle a ouvertes ; celles ouvertes avant la demande restent.
 
 ## Bon à savoir
 
@@ -46,13 +46,13 @@ Si tu utilises Gemini, macOS demande aussi si Régie peut contrôler Chrome. Ça
 
 ## Pour développer
 
-- `scripts/build.sh` construit `dist/Régie.app` ; `scripts/build.sh public` construit le `.zip` à publier
+- `scripts/build.sh` construit `dist/Orboros.app` ; `scripts/build.sh public` construit le `.zip` à publier
 - `swift test --disable-swift-testing` : tests du moteur avec de fausses IA
 - `swift run essai projet|equipe-dev|equipe-locale|image|gemini|local "texte"` : essai réel, hors des vrais salons
-- `Regie --capture <données> <projets> <sortie>` : dessine les écrans en PNG
+- `Orboros --capture <données> <projets> <sortie>` : dessine les écrans en PNG
 
-Le déroulé est dans `Sources/RegieCore/Moteur.swift`, les équipes dans `Equipes.swift`, les appels aux IA dans `Fournisseurs.swift`.
+Le déroulé est dans `Sources/OrborosCore/Moteur.swift`, les équipes dans `Equipes.swift`, les appels aux IA dans `Fournisseurs.swift`.
 
-Données : `~/Library/Application Support/Regie`. Projets : `~/Regie`, à changer dans les Réglages.
+Données : `~/Library/Application Support/Orboros`. Projets : `~/Orboros`, à changer dans les Réglages.
 
 Les logos des IA appartiennent à leurs propriétaires. Ce projet n'est affilié à aucun d'eux.
