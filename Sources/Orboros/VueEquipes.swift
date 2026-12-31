@@ -11,6 +11,9 @@ final class Catalogue: ObservableObject {
     @Published var ollama: [String]?
     @Published var services: [UUID: [String]] = [:]
     @Published var erreurs: [UUID: String] = [:]
+    @Published var mac = Detection.Resultat()
+    @Published private var vues = Set(UserDefaults.standard.stringArray(forKey: "iaVues") ?? [])
+    private var derniere = Date.distantPast
     static let modelesClaude = ["haiku", "sonnet", "opus", "fable"]
 
     func actualiser(_ l: [Service]) async {
@@ -18,7 +21,30 @@ final class Catalogue: ObservableObject {
         chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") != nil
         geminiCLI = Outils.chemin("gemini") != nil && VraiesIA.geminiConnecte
         ollama = await VraiesIA.modelesOllama()
+        await detecter()
         for s in l { await tester(s) }
+    }
+    func detecter() async { derniere = Date(); mac = await Detection.chercher() }
+    /// Au retour dans l'app : une IA a pu être installée entre-temps.
+    func revenir() async {
+        guard Date().timeIntervalSince(derniere) > 60 else { return }
+        derniere = Date()
+        claude = Outils.chemin("claude") != nil; ollama = await VraiesIA.modelesOllama()
+        await detecter()
+    }
+    /// Tout ce que ce Mac sait faire tourner.
+    var trouvees: [Trouvee] {
+        var l: [Trouvee] = claude ? [Trouvee(.claude, titre: "Claude")] : []
+        if claude && chrome { l.append(Trouvee(.gemini, titre: "Gemini, dans Chrome")) }
+        if geminiCLI { l.append(Trouvee(.geminiCLI, titre: "Gemini, ligne de commande")) }
+        l += [mac.antigravity, mac.codex].compactMap { $0 }
+        return l + (ollama ?? []).filter { !$0.contains("embed") }.map { Trouvee(.ollama, $0, titre: $0) }
+    }
+    /// Prêtes, dans aucune équipe, et jamais montrées au patron.
+    func nouvelles(_ e: [Equipe]) -> Int { trouvees.filter { t in t.souci == nil && !vues.contains(t.id) && e.allSatisfy { !Detection.manquantes([t], dans: $0).isEmpty } }.count }
+    func marquerVues() {
+        let v = vues.union(trouvees.filter { $0.souci == nil }.map(\.id))
+        if v != vues { vues = v; UserDefaults.standard.set(Array(v), forKey: "iaVues") }
     }
     func tester(_ s: Service) async {
         do { services[s.id] = try await VraiesIA.modeles(s); erreurs[s.id] = nil }
@@ -29,6 +55,8 @@ final class Catalogue: ObservableObject {
         switch m.ia {
         case .claude: return claude ? nil : "Claude Code n'est pas installé sur ce Mac."
         case .gemini: return !chrome ? "Google Chrome n'est pas installé." : claude ? nil : "Il faut Claude Code pour conduire Chrome."
+        case .antigravity: return mac.antigravity.map(\.souci) ?? "Antigravity (agy) n'est pas installé sur ce Mac."
+        case .codex: return mac.codex.map(\.souci) ?? "Codex n'est pas installé sur ce Mac."
         case .geminiCLI: return geminiCLI ? nil : "Lance « gemini » une fois dans le Terminal pour le connecter."
         case .ollama:
             guard let o = ollama else { return "Ollama n'est pas lancé." }
@@ -55,6 +83,7 @@ struct VueEquipes: View {
             VStack(alignment: .leading, spacing: 26) {
                 tete
                 tranches
+                trouvees
                 if let k = e.membres.firstIndex(where: { $0.id == (membre ?? e.chef?.id) }) {
                     Fiche(membre: lien(e.membres[k].id), equipe: e, chef: { m.equipes[i].chefID = e.membres[k].id }, retirer: { retirer(e.membres[k].id) }).id(e.membres[k].id)
                 }
@@ -63,6 +92,7 @@ struct VueEquipes: View {
         .background(Console.fond).navigationTitle("Équipes")
         // Sans ça, macOS sélectionne le nom de l'équipe dès l'ouverture.
         .onAppear { DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) } }
+        .onDisappear { cat.marquerVues() }
         .toolbar { Button { Task { await cat.actualiser(m.reglages.services) } } label: { Label("Actualiser", systemImage: "arrow.clockwise") }.help("Chercher à nouveau les IA disponibles") }
         .confirmationDialog("Supprimer l'équipe « \(e.nom) » ?", isPresented: $aSupprimer) {
             Button("Supprimer", role: .destructive) { let x = i; choisie = nil; membre = nil; m.equipes.remove(at: x) }
@@ -113,6 +143,29 @@ struct VueEquipes: View {
         }
     }
 
+    /// Ce qui est installé sur le Mac et que cette équipe n'a pas encore.
+    @ViewBuilder private var trouvees: some View {
+        let l = Detection.manquantes(cat.trouvees, dans: e), plein = e.membres.count >= Equipe.membresMax
+        if !l.isEmpty || !cat.mac.autres.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Trouvées sur ce Mac").font(.system(size: 16, weight: .semibold))
+                ForEach(l) { t in
+                    HStack(spacing: 12) {
+                        Logo(carte: t.membre.carte, taille: 22).opacity(t.souci == nil ? 1 : 0.5)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.titre).font(.system(size: 14, weight: .medium))
+                            if let s = t.souci { Text(s).font(.system(size: 12)).foregroundStyle(EtatTache.echec.couleur).textSelection(.enabled) }
+                            else if t.ia == .ollama { Text("Tourne sur ton Mac, avec Ollama").font(.system(size: 12)).foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                        if t.souci == nil { Button("Ajouter à l'équipe") { brancher(t.membre) }.disabled(plein).help(plein ? "\(Equipe.membresMax) membres maximum" : "").accessibilityLabel("Ajouter \(t.titre) à l'équipe") }
+                    }
+                }
+                if !cat.mac.autres.isEmpty { Text("Aussi installées, mais Orboros ne sait pas encore leur parler : \(cat.mac.autres.joined(separator: ", ")).").font(.system(size: 12)).foregroundStyle(.secondary) }
+            }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(Console.rail, in: RoundedRectangle(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Console.trait) }
+        }
+    }
+
     private func tranche(_ x: Membre) -> some View {
         let on = x.id == (membre ?? e.chef?.id), souci = cat.souci(x, m.reglages.services)
         return VStack(spacing: 0) {
@@ -122,7 +175,7 @@ struct VueEquipes: View {
                 Text(x.nom).font(.system(size: 14, weight: .semibold)).foregroundStyle(x.teinte.couleur).lineLimit(2).multilineTextAlignment(.center).frame(height: 36)
                 HStack(spacing: 5) {
                     if x.symbole != nil, let g = x.carte.logo.flatMap(Logos.image) { Image(nsImage: g).resizable().scaledToFit().frame(width: 11, height: 11) }
-                    Text(x.ia == .gemini ? "Chrome" : x.modele.isEmpty ? "Aucun modèle" : x.modele).lineLimit(1).truncationMode(.middle)
+                    Text(x.nomModele).lineLimit(1).truncationMode(.middle)
                 }.font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Group {
@@ -255,7 +308,7 @@ func champ<V: View>(_ t: String, @ViewBuilder _ v: () -> V) -> some View {
 }
 
 extension Membre {
-    var nomModele: String { ia == .gemini ? "Chrome" : ia == .geminiCLI ? "Terminal" : modele.isEmpty ? "Aucun modèle" : ia == .claude ? modele.capitalized : modele }
+    var nomModele: String { ia == .gemini ? "Chrome" : ia == .geminiCLI ? "Terminal" : modele.isEmpty && (ia == .antigravity || ia == .codex) ? "Modèle par défaut" : modele.isEmpty ? "Aucun modèle" : ia == .claude ? modele.capitalized : modele }
 }
 
 /// L'IA et le modèle d'un membre, parmi ce qui est disponible.
@@ -271,7 +324,7 @@ struct ChoixIA: View {
     private enum Source: Hashable { case ia(IA), service(UUID) }
     private var choixIA: some View {
         Picker("IA", selection: .init(get: { membre.ia == .service ? membre.service.map(Source.service) ?? .ia(.service) : .ia(membre.ia) }, set: changer)) {
-            ForEach([IA.claude, .gemini, .geminiCLI, .ollama], id: \.self) { Text($0.nom).tag(Source.ia($0)) }
+            ForEach([IA.claude, .gemini, .geminiCLI, .antigravity, .codex, .ollama], id: \.self) { Text($0.nom).tag(Source.ia($0)) }
             if !m.reglages.services.isEmpty { Divider(); ForEach(m.reglages.services) { Text($0.nom).tag(Source.service($0.id)) } }
             if membre.ia == .service, !m.reglages.services.contains(where: { $0.id == membre.service }) { Text("Service retiré").tag(membre.service.map(Source.service) ?? .ia(.service)) }
         }.labelsHidden()
@@ -292,6 +345,10 @@ struct ChoixIA: View {
         case .gemini: Text("Celui de ton compte Gemini").foregroundStyle(.secondary)
         case .geminiCLI: Text("Celui réglé dans gemini").foregroundStyle(.secondary)
         case .ollama: liste(cat.ollama ?? []) { $0 }
+        case .codex: Text("Celui réglé dans Codex").foregroundStyle(.secondary)
+        case .antigravity:
+            let noms = Dictionary(cat.mac.modelesAntigravity.map { ($0.id, $0.nom) }, uniquingKeysWith: { a, _ in a })
+            liste([""] + cat.mac.modelesAntigravity.map(\.id)) { $0.isEmpty ? "Celui réglé dans Antigravity" : noms[$0] ?? $0 }
         case .service:
             // Certains services proposent des centaines de modèles : on peut écrire son nom ou le choisir.
             HStack {

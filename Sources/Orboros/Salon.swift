@@ -288,7 +288,11 @@ struct Panneau: View {
                     }
                 }
                 HStack {
-                    Button(action: inviter) { Label("Ajouter une IA", systemImage: "plus") }.disabled(marche || l.count >= Equipe.membresMax)
+                    Menu {
+                        let l = Detection.manquantes(cat.trouvees, dans: e).filter { $0.souci == nil }
+                        if !l.isEmpty { Section("Trouvées sur ce Mac") { ForEach(l) { t in Button(t.titre) { ouvert = m.inviter(t.membre, id) } } } }
+                        Button("Autre…", action: inviter)
+                    } label: { Label("Ajouter une IA", systemImage: "plus") }.fixedSize().disabled(marche || l.count >= Equipe.membresMax)
                     Spacer()
                     if m.projet(id)?.surMesure != nil || m.projet(id)?.repos != nil { Button("Revenir à l'équipe d'origine") { ouvert = nil; m.revenirEquipe(id) }.buttonStyle(.link).disabled(marche).help("Annule les changements faits dans ce salon") }
                 }

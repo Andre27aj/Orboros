@@ -3,7 +3,7 @@ import Foundation
 import OrborosCore
 // Essais réels, hors de l'app et de ses vrais salons.
 let a = CommandLine.arguments
-guard a.count > 2 else { print("essai gemini|local|image|maj|onglets|projet|interrompre|equipe-locale|equipe-dev \"texte\" [fichiers…]"); exit(2) }
+guard a.count > 2 else { print("essai gemini|local|image|mac|maj|onglets|projet|interrompre|equipe-locale|equipe-dev \"texte\" [fichiers…]"); exit(2) }
 let base = FileManager.default.temporaryDirectory.appendingPathComponent("equipe-essai-\(UUID().uuidString.prefix(6))")
 let ia = VraiesIA()
 do {
@@ -14,6 +14,14 @@ do {
         print(m.nom, m.modele)
         let r = try await ia.demander(Demande(membre: m, systeme: "Tu es \(m.nom).", prompt: a[2], schema: #"{"type":"object","properties":{"ok":{"type":"boolean"},"message":{"type":"string"}},"required":["ok","message"]}"#, dossier: "/", pieces: a.dropFirst(3).map { URL(fileURLWithPath: $0) }))
         print(String(decoding: r.json ?? Data(), as: UTF8.self)); r.usages.forEach { print($0.qui.nom, $0.modele, $0.total, $0.vitesse ?? 0) }
+    case "mac":
+        // Les IA trouvées sur ce Mac, et un vrai échange avec Antigravity.
+        let r = await Detection.chercher()
+        print("antigravity :", r.antigravity?.souci ?? (r.antigravity == nil ? "absent" : "prêt"), r.modelesAntigravity.count, "modèles"); print("codex :", r.codex?.souci ?? (r.codex == nil ? "absent" : "prêt")); print("autres :", r.autres)
+        guard let m = r.antigravity?.membre else { break }
+        let d = Demande(membre: m, systeme: "Tu t'appelles Antigravity. Réponds en français.", prompt: "Propose un nom de café.", schema: #"{"type":"object","properties":{"nom":{"type":"string"}},"required":["nom"]}"#, dossier: "/tmp")
+        let x = try await VraiesIA().demander(d)
+        print(String(decoding: x.json ?? Data(), as: UTF8.self), x.usages.map { [$0.entree, $0.cacheLu, $0.sortie, Int($0.duree)] })
     case "maj":
         // Cherche et vérifie la version en ligne pour cette app, sans l'installer.
         let t = Date(), p = try await MiseAJour(app: URL(fileURLWithPath: a[2])).chercher()

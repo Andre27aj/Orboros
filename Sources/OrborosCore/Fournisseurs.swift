@@ -72,6 +72,9 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
             return try await geminiCLI(d.systeme + "\n\n" + Jointes.recopie(d.pieces, limite: 40000, images: false) + d.prompt, d.membre.carte)
         case .ollama: return try await ollama(d, schema: schema)
         case .service: return try await service(d)
+        case .antigravity, .codex:
+            guard d.image == nil else { throw Erreur.appel("\(d.membre.nom) ne peut pas recevoir d'image par ce chemin.") }
+            return d.membre.ia == .codex ? try await codex(d) : try await antigravity(d, schema: schema)
         }
     }
 

@@ -426,3 +426,29 @@ final class BacTests: XCTestCase {
         XCTAssertEqual(String(decoding: o.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "", "rien ne reste derrière")
     }
 }
+
+final class DetectionTests: XCTestCase {
+    let c = Membre(nom: "A", role: "", ia: .antigravity, teinte: .bleu, talents: []).carte
+    func testLectures() throws {
+        XCTAssertEqual(Detection.modeles("Fetching available models...\ngem-low\tGemini (Low)\nerreur sans onglet\n").map(\.id), ["gem-low"])
+        let a = try VraiesIA.lireAntigravity(Data(#"note {"status":"SUCCESS","response":"oui\n","duration_seconds":2,"usage":{"input_tokens":100,"output_tokens":5,"cache_read_tokens":60}}"#.utf8), erreurs: "", carte: c, modele: "")
+        XCTAssertEqual(a.texte, "oui"); XCTAssertEqual([a.usages[0].entree, a.usages[0].cacheLu, a.usages[0].sortie], [40, 60, 5])
+        XCTAssertThrowsError(try VraiesIA.lireAntigravity(Data(#"{"status":"ERROR","response":"","error":"quota"}"#.utf8), erreurs: "", carte: c, modele: "")) { XCTAssertTrue($0.localizedDescription.contains("quota")) }
+        let x = try VraiesIA.lireCodex(Data("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"salut\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":4,\"output_tokens\":2}}".utf8), erreurs: "", carte: c, modele: "")
+        XCTAssertEqual(x.texte, "salut"); XCTAssertEqual(x.usages[0].entree, 6)
+        XCTAssertThrowsError(try VraiesIA.lireCodex(Data(), erreurs: "ENOENT", carte: c, modele: ""))
+    }
+    func testPropositions() {
+        let e = Equipe.polyvalente(ollama: ["ministral-3:14b"])
+        let l = [Trouvee(.claude, titre: "c"), Trouvee(.antigravity, titre: "a"), Trouvee(.ollama, "ministral-3:14b", titre: "m"), Trouvee(.ollama, "qwen3.5:latest", titre: "q")]
+        XCTAssertEqual(Detection.manquantes(l, dans: e).map(\.titre), ["a", "q"])
+        XCTAssertEqual(l[1].membre.nom, "Antigravity"); XCTAssertEqual(l[3].membre.nom, "Qwen"); XCTAssertFalse(l[1].membre.sait(.images))
+    }
+    func testEnclos() async throws {
+        let h = Outils.maison, cible = h + "/orboros-enclos-\(UUID().uuidString)"
+        func sh(_ c: String) async throws -> Int32 { try await Enclos.lancer("/bin/sh", ["-c", c], etat: ".orboros-inexistant", delai: 10).code }
+        let ici = try await sh("echo ok > a && cat a && echo ok > $TMPDIR/b"); XCTAssertEqual(ici, 0)
+        for c in ["ls \(h)", "ls \(h)/Documents", "touch \(cible)", "touch /private/tmp/orboros-enclos", "ls \(h)/.gemini/antigravity-browser-profile"] { let r = try await sh(c); XCTAssertNotEqual(r, 0, c) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cible))
+    }
+}

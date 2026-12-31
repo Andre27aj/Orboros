@@ -38,7 +38,7 @@ struct Racine: View {
         NavigationSplitView {
             List(selection: $ecran) {
                 Label("Dashboard", systemImage: "chart.bar.fill").tag(Ecran.dashboard)
-                Label("Équipes", systemImage: "slider.vertical.3").tag(Ecran.equipes)
+                Label("Équipes", systemImage: "slider.vertical.3").badge(cat.nouvelles(m.equipes)).tag(Ecran.equipes)
                 Label("Mémoire", systemImage: "bookmark.fill").tag(Ecran.memoire)
                 Section("Salons") {
                     ForEach(m.projets) { p in
@@ -82,6 +82,7 @@ struct Racine: View {
             // Gemini passe par Chrome : autant qu'il soit déjà prêt, si une équipe s'en sert.
             if m.equipes.contains(where: { $0.membres.contains { $0.ia == .gemini } }) { try? await VraiesIA.preparerChrome() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await cat.revenir() } }
         .onReceive(NotificationCenter.default.publisher(for: .ouvrirSalon)) { n in if let id = n.object as? UUID, m.projet(id) != nil { ecran = .salon(id) } }
         .onChange(of: m.enMarche.isEmpty) { if !m.enMarche.isEmpty { Notifieur.seul.demander() } }
         .onAppear {

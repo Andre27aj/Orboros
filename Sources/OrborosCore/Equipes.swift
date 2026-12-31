@@ -2,7 +2,7 @@ import Foundation
 
 /// D'où vient l'IA d'un membre.
 public enum IA: String, Codable, CaseIterable, Sendable {
-    case claude, gemini, geminiCLI, ollama, service
+    case claude, gemini, geminiCLI, ollama, service, antigravity, codex
     public var nom: String {
         switch self {
         case .claude: "Claude"
@@ -10,6 +10,8 @@ public enum IA: String, Codable, CaseIterable, Sendable {
         case .geminiCLI: "Gemini (ligne de commande)"
         case .ollama: "Ollama (sur ce Mac)"
         case .service: "Service en ligne"
+        case .antigravity: "Antigravity"
+        case .codex: "Codex"
         }
     }
 }
@@ -63,6 +65,8 @@ public struct Membre: Codable, Hashable, Identifiable, Sendable {
         switch ia {
         case .claude: return "Claude"
         case .gemini, .geminiCLI: return "Gemini"
+        case .antigravity: return "Antigravity"
+        case .codex: return "Codex"
         case .ollama, .service:
             let noms = ["mistralai": "Mistral", "qwen": "Qwen", "deepseek": "DeepSeek", "googlegemini": "Gemini", "claude": "Claude", "meta": "Llama", "openai": "GPT", "x": "Grok"]
             return logo(ia, modele).flatMap { noms[$0] } ?? (ia == .ollama ? "Local" : "IA")
@@ -82,6 +86,9 @@ public struct Membre: Codable, Hashable, Identifiable, Sendable {
         switch ia {
         case .claude: return "claude"
         case .gemini, .geminiCLI: return "googlegemini"
+        case .codex: return "openai"
+        // Antigravity propose aussi des modèles Claude.
+        case .antigravity: return modele.hasPrefix("claude") ? "claude" : "googlegemini"
         case .ollama, .service:
             let m = modele.lowercased()
             let marques: [(String, [String])] = [

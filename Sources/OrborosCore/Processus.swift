@@ -7,7 +7,7 @@ public enum Outils {
         let nvm = maison + "/.nvm/versions/node"
         let versions = ((try? FileManager.default.contentsOfDirectory(atPath: nvm)) ?? [])
             .sorted { $0.compare($1, options: .numeric) == .orderedDescending }.map { "\(nvm)/\($0)/bin" }
-        return [maison + "/.local/bin"] + versions + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        return [maison + "/.local/bin"] + versions + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] + ["/.bun/bin", "/.volta/bin", "/.npm-global/bin", "/.cargo/bin", "/.opencode/bin"].map { maison + $0 }
     }
     public static func chemin(_ nom: String) -> String? {
         dossiers.map { "\($0)/\(nom)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
