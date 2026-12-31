@@ -955,13 +955,24 @@ final class CommandeTests: XCTestCase {
         XCTAssertEqual(lancees.tous.count, 0); XCTAssertTrue(m.accords.isEmpty)
     }
     func testChaqueCommandeRedemande() async throws {
-        m.reglages.proposerTests = true
         ia.pas = [c("git status"), c("make")]; try m.envoyer("compile", id)
-        let a = try await attendre(); m.repondre(a.id, true, toujours: true)
-        XCTAssertNil(m.projet(id)!.testsAcceptes, "toujours ne vaut pas pour une vraie commande")
+        let a = try await attendre(); m.repondre(a.id, true)
         let b = try await attendre(); XCTAssertEqual(lancees.tous.map(\.0), ["git status"]); XCTAssertEqual(b.commande, "make")
         m.repondre(b.id, true); await m.attendreFin(id)
         XCTAssertEqual(lancees.tous.map(\.0), ["git status", "make"]); XCTAssertTrue(ia.demandes.last!.prompt.contains("sortie de make"))
+    }
+    func testToutAccepterPourLaSession() async throws {
+        ia.pas = [c("git status"), c("sudo rm x"), c("make")]; try m.envoyer("compile", id)
+        let a = try await attendre(); m.repondre(a.id, true, toujours: true); await m.attendreFin(id)
+        XCTAssertEqual(lancees.tous.map(\.0), ["git status", "make"], "sudo reste bloqué"); XCTAssertTrue(m.accords.isEmpty)
+        XCTAssertNil(m.projet(id)!.testsAcceptes)
+        // Un autre salon demande toujours, et rien ne survit à une réouverture.
+        let autre = try m.creer("Autre"); ia.pas = [c("ls")]; try m.envoyer("compile", autre)
+        let b = try await attendre(); XCTAssertEqual(b.projet, autre); m.repondre(b.id, false); await m.attendreFin(autre)
+        XCTAssertTrue(Moteur(ia: ia, stock: Stockage(racine: tmp.appendingPathComponent("a"), projets: tmp.appendingPathComponent("p"))).commandesAcceptees.isEmpty)
+        m.redemanderCommandes(id); ia.pas = [c("date")]; try m.envoyer("compile", id)
+        let d = try await attendre(); XCTAssertEqual(d.commande, "date"); m.repondre(d.id, false); await m.attendreFin(id)
+        XCTAssertEqual(lancees.tous.count, 2)
     }
     func testRevenirAvantUneCommande() async throws {
         let d = m.projet(id)!.dossier; try "v1".write(toFile: d + "/a", atomically: true, encoding: .utf8)

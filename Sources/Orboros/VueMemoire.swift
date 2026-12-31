@@ -49,7 +49,7 @@ struct CarteAccord: View {
     let accord: Accord
     var repondre: (Bool, Bool) -> Void
     var body: some View { if let d = accord.dossier { vraie(d) } else { test } }
-    /// Une vraie commande : pas d'accord permanent possible.
+    /// Une vraie commande : l'accord vaut une fois, ou jusqu'à la fermeture de l'app.
     private func vraie(_ dossier: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Autoriser \(accord.titre) à lancer cette commande ?", systemImage: "terminal.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(Teinte.ambre.couleur)
@@ -62,6 +62,8 @@ struct CarteAccord: View {
             HStack(spacing: 12) {
                 Button("Autoriser cette fois") { repondre(true, false) }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A)))
                 Button("Refuser") { repondre(false, false) }
+                Button("Tout accepter pour la session") { repondre(true, true) }.buttonStyle(.link)
+                    .help("Les prochaines commandes du chef dans ce salon partent sans te demander, même pour publier ou effacer, jusqu'à la fermeture d'Orboros.")
             }
         }.fixedSize(horizontal: false, vertical: true).padding(16).background(Teinte.ambre.surface, in: RoundedRectangle(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Teinte.ambre.couleur.opacity(0.6), lineWidth: 1.5) }
     }

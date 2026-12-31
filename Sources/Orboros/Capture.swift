@@ -24,7 +24,7 @@ enum Capture {
         let a = Accord(projet: UUID(), titre: "Calculer l'addition", commande: "node --test tests/addition.test.js", raison: "Vérifie que les totaux et la TVA sont justes.")
         for s in [false, true] { image(CarteAccord(accord: a) { _, _ in }.padding(20), 700, 300, s, sortie.appendingPathComponent("accord-\(s ? "sombre" : "clair").png")) }
         var vraie = Accord(projet: UUID(), titre: "Claude", commande: "sh ./build.sh --install && gh release create v1.5.1 build/NotchIsland.zip", raison: "Compile NotchIsland, remplace la version installée, puis met la 1.5.1 en ligne."); vraie.dossier = NSHomeDirectory() + "/Projets/NotchIsland"; vraie.enAttente = 2
-        for s in [false, true] { image(CarteAccord(accord: vraie) { _, _ in }.padding(20), 700, 380, s, sortie.appendingPathComponent("commande-\(s ? "sombre" : "clair").png")) }
+        for s in [false, true] { image(VStack(spacing: 0) { CarteAccord(accord: vraie) { _, _ in }.padding(20); BandeauCommandes {} }, 700, 430, s, sortie.appendingPathComponent("commande-\(s ? "sombre" : "clair").png")) }
         let recrue = Candidat(projet: UUID(), membre: Membre(nom: "Équilibreur de combats", role: "Tu calcules la durée et le risque de chaque combat, puis tu rends un tableau des étages trop durs.", ia: .ollama, modele: "phi4:14b", teinte: .violet, symbole: "gamecontroller.fill", talents: [.texte]), raison: "Personne ici ne sait simuler tes combats, et tes données resteraient sur ton Mac.", installer: "phi4:14b", go: 9.1)
         m.garderRole(recrue.membre)
         for s in [false, true] {

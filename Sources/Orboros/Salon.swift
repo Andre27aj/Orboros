@@ -99,6 +99,7 @@ struct Salon: View {
                 .onChange(of: p.messages.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
             }
             Rectangle().fill(Console.trait).frame(height: 1)
+            if m.commandesAcceptees.contains(id) { BandeauCommandes { m.redemanderCommandes(id) } }
             if !joints.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) { ForEach(joints, id: \.self) { u in Etiquette(url: u) { joints.removeAll { $0 == u } } } }.padding(.horizontal, 16).padding(.top, 12)
@@ -452,5 +453,17 @@ extension EtatTache {
     }
     var couleur: Color {
         switch self { case .finie: Teinte.vert.couleur; case .echec: teinte(0xC0281F, 0xFF6B60); case .aValider: Teinte.ambre.couleur; case .enCours, .relecture: Teinte.bleu.couleur; case .aFaire: .secondary }
+    }
+}
+
+/// Toujours visible tant que les commandes partent sans demander.
+struct BandeauCommandes: View {
+    var redemander: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            Label("Les commandes du chef partent sans te demander, jusqu'à la fermeture d'Orboros.", systemImage: "terminal.fill").font(.system(size: 12, weight: .medium)).foregroundStyle(Teinte.ambre.couleur)
+            Spacer(minLength: 8)
+            Button("Me redemander", action: redemander).controlSize(.small)
+        }.padding(.horizontal, 16).padding(.vertical, 8).background(Teinte.ambre.surface)
     }
 }

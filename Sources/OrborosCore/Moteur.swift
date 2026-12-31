@@ -19,6 +19,8 @@ public final class Moteur: ObservableObject {
 
     @Published public var souvenirs: [Souvenir] { didSet { if souvenirs != oldValue { stock.enregistrer(souvenirs) } } }
     @Published public private(set) var accords: [Accord] = []
+    /// Salons où le patron accepte toutes les commandes du chef. Jamais enregistré : tout se redemande après une fermeture de l'app.
+    @Published public private(set) var commandesAcceptees: Set<UUID> = []
     /// Les rôles gardés par le patron, à réutiliser dans n'importe quelle équipe.
     @Published public var roles: [Membre] { didSet { if roles != oldValue { stock.enregistrerRoles(roles) } } }
     /// Les IA prêtes sur ce Mac, tenues à jour par l'app.
@@ -1016,12 +1018,14 @@ public final class Moteur: ObservableObject {
     public func repondre(_ a: UUID, _ oui: Bool, toujours: Bool = false) {
         guard let x = accords.first(where: { $0.id == a }) else { return }
         accords.removeAll { $0.id == a }
-        // « Toujours » ne vaut que pour les tests isolés, jamais pour une vraie commande.
-        if oui && toujours && x.dossier == nil { modifier(x.projet) { $0.testsAcceptes = true } }
+        // Pour les tests isolés, « toujours » reste. Pour les vraies commandes, il s'arrête avec l'app.
+        if oui && toujours { if x.dossier == nil { modifier(x.projet) { $0.testsAcceptes = true } } else { commandesAcceptees.insert(x.projet) } }
         attentes.removeValue(forKey: a)?.resume(returning: oui)
     }
     public func nePlusAccepterTests(_ p: UUID) { modifier(p) { $0.testsAcceptes = nil } }
+    public func redemanderCommandes(_ p: UUID) { commandesAcceptees.remove(p) }
     private func accord(_ a: Accord) async throws -> Bool {
+        if a.dossier != nil, commandesAcceptees.contains(a.projet) { return true }
         if a.dossier == nil, projet(a.projet)?.testsAcceptes == true { return true }
         prevenir(a.projet, "Ton accord est demandé", a.dossier == nil ? "Lancer « \(a.commande) » pour tester « \(a.titre) » ?" : "\(a.titre) voudrait lancer « \(a.commande.coupe(120)) ».")
         let r = await withTaskCancellationHandler {
