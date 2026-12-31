@@ -19,13 +19,15 @@ public struct Changement: Identifiable, Equatable, Sendable {
     public var ajout: Bool
     /// Le patron a lui aussi modifié ce fichier depuis la copie.
     public var conflit: Bool
+    /// L'équipe propose de retirer ce fichier.
+    public var suppression = false
     /// Coché d'avance dans l'aperçu.
     public var propose = true
 }
 
 /// Des changements posés dans le vrai dossier, avec de quoi revenir en arrière.
 public struct Application: Codable, Identifiable, Equatable, Sendable {
-    public struct Fait: Codable, Equatable, Sendable { public var chemin: String; public var existait: Bool; var apres: Empreinte }
+    public struct Fait: Codable, Equatable, Sendable { public var chemin: String; public var existait: Bool; var apres: Empreinte; var supprime: Bool? }
     public var id = UUID()
     public var date = Date()
     public var faits: [Fait]
@@ -101,23 +103,36 @@ public enum Copie {
     }
 
     static func changements(source: String, copie: String, base: Base) throws -> [Changement] {
-        try lister(copie).compactMap { x, e -> Changement? in
+        let c = try lister(copie)
+        // Copié au départ, disparu de la copie, toujours chez le patron : l'équipe l'a supprimé ou déplacé.
+        let partis = base.compactMap { x, p -> Changement? in
+            guard c[x] == nil, Empreinte(copie + "/" + x) == nil, let la = Empreinte(source + "/" + x) else { return nil }
+            return Changement(chemin: x, ajout: false, conflit: la != p.source, suppression: true)
+        }
+        return (partis + c.compactMap { x, e -> Changement? in
             let p = base[x], la = Empreinte(source + "/" + x)
             if p?.copie == e || (p == nil && x.hasPrefix(Jointes.dossier + "/")) { return nil }
             if la != nil, f.contentsEqual(atPath: source + "/" + x, andPath: copie + "/" + x) { return nil }
             return Changement(chemin: x, ajout: la == nil, conflit: la != p?.source)
-        }.sorted { $0.chemin.localizedStandardCompare($1.chemin) == .orderedAscending }
+        }).sorted { $0.chemin.localizedStandardCompare($1.chemin) == .orderedAscending }
     }
 
     /// Tout est appliqué, ou rien. Les fichiers remplacés sont gardés dans `sauvegarde`.
     static func appliquer(_ l: [String], source: String, copie: String, base: Base, sauvegarde: URL) throws -> (Application, Base) {
-        for x in l { guard Ecriture.cible(x, dans: source) != nil, Empreinte(copie + "/" + x) != nil else { throw Erreur.appel("« \(x) » ne peut pas être appliqué : son chemin n'est pas sûr.") } }
+        for x in l { guard Ecriture.cible(x, dans: source) != nil, Empreinte(copie + "/" + x) != nil || base[x] != nil else { throw Erreur.appel("« \(x) » ne peut pas être appliqué : son chemin n'est pas sûr.") } }
         var a = Application(faits: []), b = base
         let garde = sauvegarde.appendingPathComponent(a.id.uuidString).path
         let deja = Set(l.filter { f.fileExists(atPath: source + "/" + $0) })
         for x in deja { try poser(source + "/" + x, garde + "/" + x) }
         do {
             for x in l {
+                guard f.fileExists(atPath: copie + "/" + x) else {
+                    if let e = Empreinte(source + "/" + x) {
+                        try f.trashItem(at: URL(fileURLWithPath: source + "/" + x), resultingItemURL: nil)
+                        a.faits.append(.init(chemin: x, existait: true, apres: e, supprime: true))
+                    }
+                    b[x] = nil; continue
+                }
                 try poser(copie + "/" + x, source + "/" + x)
                 let e = try empreinte(source + "/" + x)
                 a.faits.append(.init(chemin: x, existait: deja.contains(x), apres: e))
@@ -135,7 +150,7 @@ public enum Copie {
         var remis: [String] = [], gardes: [String] = [], b = base
         for x in a.faits {
             let la = source + "/" + x.chemin
-            guard Ecriture.cible(x.chemin, dans: source) != nil, Empreinte(la) == x.apres else { gardes.append(x.chemin); continue }
+            guard Ecriture.cible(x.chemin, dans: source) != nil, x.supprime == true ? !f.fileExists(atPath: la) : Empreinte(la) == x.apres else { gardes.append(x.chemin); continue }
             do {
                 if x.existait {
                     try poser(sauvegarde.appendingPathComponent(a.id.uuidString).path + "/" + x.chemin, la)

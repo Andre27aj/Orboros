@@ -25,8 +25,10 @@ public struct Demande: Sendable {
     public var discussion: String?
     /// Fichiers donnés par le patron. Chaque IA les reçoit à sa façon.
     public var pieces: [URL] = []
-    public init(membre: Membre, systeme: String, prompt: String, schema: String? = nil, acces: Acces = .aucun, dossier: String, image: URL? = nil, discussion: String? = nil, pieces: [URL] = []) {
-        self.membre = membre; self.systeme = systeme; self.prompt = prompt; self.schema = schema; self.acces = acces; self.dossier = dossier; self.image = image; self.discussion = discussion; self.pieces = pieces
+    /// Ce que ce membre peut consulter hors du projet.
+    public var connexions: Set<Connexion> = []
+    public init(membre: Membre, systeme: String, prompt: String, schema: String? = nil, acces: Acces = .aucun, dossier: String, image: URL? = nil, discussion: String? = nil, pieces: [URL] = [], connexions: Set<Connexion> = []) {
+        self.connexions = connexions; self.membre = membre; self.systeme = systeme; self.prompt = prompt; self.schema = schema; self.acces = acces; self.dossier = dossier; self.image = image; self.discussion = discussion; self.pieces = pieces
     }
 }
 
@@ -88,20 +90,26 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
     // MARK: Claude
 
     private func claude(_ d: Demande) async throws -> Reponse {
-        var args = ["--restricted", d.acces == .ecriture ? "--append-system-prompt" : "--system-prompt", d.systeme]
+        // Connecteurs du compte Claude : seulement les outils de lecture choisis, tout le reste est refusé.
+        let connectes = d.connexions.filter { !$0.outils.isEmpty }, plus = connectes.isEmpty ? "" : ",ToolSearch"
+        var args = (connectes.isEmpty ? ["--restricted"] : []) + [d.acces == .ecriture ? "--append-system-prompt" : "--system-prompt", d.systeme + Connexion.consigne(connectes)]
         switch d.acces {
-        case .aucun: args += ["--tools", d.image == nil && d.pieces.isEmpty ? "" : "Read"]
-        case .lecture: args += ["--tools", "Read,Glob,Grep"]
-        case .ecriture: args += ["--tools", "Read,Write,Edit,Glob,Grep", "--permission-mode", "acceptEdits"]
+        case .aucun: args += ["--tools", (d.image == nil && d.pieces.isEmpty ? "" : "Read") + plus]
+        case .lecture: args += ["--tools", "Read,Glob,Grep" + plus]
+        case .ecriture: args += ["--tools", "Read,Write,Edit,Glob,Grep" + plus, "--permission-mode", "acceptEdits"]
+        }
+        if !connectes.isEmpty {
+            args += ["--allowedTools", connectes.flatMap(\.outils).sorted().joined(separator: ",")]
+            if d.acces != .ecriture { args += ["--permission-mode", "dontAsk"] }
         }
         if let s = d.schema { args += ["--json-schema", s] }
         let prompt = d.image.map { "Ouvre d'abord l'image \($0.path) avec Read.\n" + d.prompt } ?? Jointes.pourClaude(d.pieces) + d.prompt
-        return try await lancerClaude(args, prompt: prompt, modele: d.membre.modele.isEmpty ? "sonnet" : d.membre.modele, dossier: d.dossier, carte: d.membre.carte, delai: d.acces == .ecriture ? 1200 : 240)
+        return try await lancerClaude(args, prompt: prompt, modele: d.membre.modele.isEmpty ? "sonnet" : d.membre.modele, dossier: d.dossier, carte: d.membre.carte, delai: d.acces == .ecriture ? 1200 : 240, connecteurs: !connectes.isEmpty)
     }
 
-    private func lancerClaude(_ plus: [String], prompt: String, modele: String, dossier: String, carte: Carte, delai: Double) async throws -> Reponse {
-        let args = ["-p", "--output-format", "json", "--model", modele, "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"] + plus
-        let r = try await Processus.lancer("claude", args, entree: prompt, dossier: dossier, delai: delai)
+    private func lancerClaude(_ plus: [String], prompt: String, modele: String, dossier: String, carte: Carte, delai: Double, connecteurs: Bool = false) async throws -> Reponse {
+        let args = ["-p", "--output-format", "json", "--model", modele, "--setting-sources", ""] + (connecteurs ? [] : ["--strict-mcp-config"]) + ["--no-session-persistence"] + plus
+        let r = try await Processus.lancer("claude", args, entree: prompt, dossier: dossier, delai: delai, variables: connecteurs ? ["ENABLE_CLAUDEAI_MCP_SERVERS": "true", "MCP_CONNECTION_NONBLOCKING": "0"] : [:])
         return try Self.lireClaude(r.sortie, erreurs: r.erreurs, carte: carte)
     }
 

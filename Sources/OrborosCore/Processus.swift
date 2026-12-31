@@ -25,12 +25,12 @@ final class Processus: @unchecked Sendable {
     private let verrou = NSLock()
     private var annule = false, tropLong = false
 
-    static func lancer(_ nom: String, _ args: [String], entree: String, dossier: String, delai: Double) async throws -> (code: Int32, sortie: Data, erreurs: String) {
+    static func lancer(_ nom: String, _ args: [String], entree: String, dossier: String, delai: Double, variables: [String: String] = [:]) async throws -> (code: Int32, sortie: Data, erreurs: String) {
         guard let chemin = Outils.chemin(nom) else { throw Erreur.introuvable(nom) }
         try Task.checkCancellation()
         let moi = Processus()
         return try await withTaskCancellationHandler {
-            try await moi.executer(nom, chemin, args, entree, dossier, delai)
+            try await moi.executer(nom, chemin, args, entree, dossier, delai, variables)
         } onCancel: { moi.stop(annulation: true) }
     }
 
@@ -43,7 +43,7 @@ final class Processus: @unchecked Sendable {
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [p] in if p.isRunning { kill(pid, SIGKILL) } }
     }
 
-    private func executer(_ nom: String, _ chemin: String, _ args: [String], _ entree: String, _ dossier: String, _ delai: Double) async throws -> (code: Int32, sortie: Data, erreurs: String) {
+    private func executer(_ nom: String, _ chemin: String, _ args: [String], _ entree: String, _ dossier: String, _ delai: Double, _ variables: [String: String]) async throws -> (code: Int32, sortie: Data, erreurs: String) {
         // La sortie va dans des fichiers : un tuyau resterait ouvert tant qu'un sous-programme oublié le tient.
         let f = FileManager.default, d = f.temporaryDirectory.appendingPathComponent("orboros-sortie-\(UUID().uuidString)")
         try f.createDirectory(at: d, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -54,7 +54,7 @@ final class Processus: @unchecked Sendable {
         defer { try? s.close(); try? err.close() }
         p.executableURL = URL(fileURLWithPath: chemin)
         p.arguments = args
-        p.environment = Outils.environnement
+        p.environment = Outils.environnement.merging(variables) { $1 }
         p.currentDirectoryURL = URL(fileURLWithPath: dossier)
         p.standardInput = e; p.standardOutput = s; p.standardError = err
         // Écrire à un programme déjà fermé ne doit pas tuer l'app.

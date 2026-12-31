@@ -22,6 +22,24 @@ do {
         let d = Demande(membre: m, systeme: "Tu t'appelles Antigravity. Réponds en français.", prompt: "Propose un nom de café.", schema: #"{"type":"object","properties":{"nom":{"type":"string"}},"required":["nom"]}"#, dossier: "/tmp")
         let x = try await VraiesIA().demander(d)
         print(String(decoding: x.json ?? Data(), as: UTF8.self), x.usages.map { [$0.entree, $0.cacheLu, $0.sortie, Int($0.duree)] })
+    case "role":
+        let m = await Moteur(stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
+        let l = (await VraiesIA.modelesOllama() ?? []).map { Trouvee(.ollama, $0, titre: $0) } + [Trouvee(.claude, titre: "Claude"), Trouvee(.antigravity, titre: "Antigravity")]
+        await MainActor.run { m.disponibles = l; m.equipes = [.polyvalente()] }
+        let r = try await m.redigerRole(a[2]); print(r.membre.nom, "|", r.membre.ia.rawValue, r.membre.modele, "| à installer :", r.installer ?? "rien", "|", r.membre.talents.map(\.rawValue), r.membre.symbole ?? "-", "\n" + r.membre.role)
+    case "connexion":
+        // essai connexion github|drive|notion|agenda "question"
+        var x = Trouvee(.claude, titre: "Claude").membre; x.modele = "haiku"; x.connexions = [Connexion(rawValue: a[2])!]
+        print("connectés :", await GitHub.connexions().map(\.nom).sorted())
+        let m = await Moteur(stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
+        await MainActor.run { [x] in m.equipes = [Equipe(nom: "T", membres: [x])] }
+        let id = try await m.creer("Essai"); try await m.envoyer("@Claude " + a[3], id); await m.attendreFin(id)
+        for y in await m.projet(id)!.messages.dropFirst() { print("[\(y.nomAuteur)] \(y.texte.coupe(700))") }
+        for u in await m.usages { print(u.motif, u.total, String(format: "%.1fs", u.duree), u.ok) }
+    case "installer":
+        let m = await Moteur(stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
+        print("taille", try await Ollama.taille(a[2]) ?? 0); try await m.installer(a[2]); print("installé")
+    case "trous": print(try await Detourage.detourer(URL(fileURLWithPath: a[2]), trous: true).path)
     case "maj":
         // Cherche et vérifie la version en ligne pour cette app, sans l'installer.
         let t = Date(), p = try await MiseAJour(app: URL(fileURLWithPath: a[2])).chercher()
@@ -47,13 +65,13 @@ do {
         let m = await Moteur(ia: ia, stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
         let l = await VraiesIA.modelesOllama() ?? []
         let e: Equipe = switch a[1] { case "equipe-locale": Equipe.locale(ollama: l)!; case "equipe-dev": .developpement(); case "equipe-fichier": try JSONDecoder().decode([Equipe].self, from: Data(contentsOf: URL(fileURLWithPath: ProcessInfo.processInfo.environment["EQUIPES"] ?? "")))[0]; default: .polyvalente(ollama: l) }
-        await MainActor.run { m.equipes = [e] }
+        await MainActor.run { m.equipes = [e]; if ProcessInfo.processInfo.environment["RECRUTER"] != nil { m.disponibles = l.map { Trouvee(.ollama, $0, titre: $0) } + [Trouvee(.claude, titre: "Claude"), Trouvee(.antigravity, titre: "Antigravity")] } }
         print("équipe :", e.membres.map { "\($0.nom) = \($0.ia.rawValue) \($0.modele)" })
         let vrai = ProcessInfo.processInfo.environment["DOSSIER"].map { URL(fileURLWithPath: $0) }
         let id = vrai == nil ? try await m.creer("Essai") : try await m.creerDepuis(vrai!, "Essai")
         try await m.envoyer(a[2], id, fichiers: a.dropFirst(3).map { URL(fileURLWithPath: $0) })
         // Remplace le patron : accepte chaque test proposé.
-        let oui = Task { @MainActor in while !Task.isCancelled { for x in m.accords { print("ACCORD :", x.commande, "|", x.raison); m.repondre(x.id, true) }; try? await Task.sleep(for: .milliseconds(200)) } }
+        let oui = Task { @MainActor in while !Task.isCancelled { for x in m.accords { print("ACCORD :", x.commande, "|", x.raison); m.repondre(x.id, true) }; for c in m.candidats { print("RECRUE :", c.membre.nom, c.membre.ia.rawValue, c.membre.modele, "| installer :", c.installer ?? "rien", "|", c.raison); m.decider(c.id, .salon, c.installer == nil ? c.membre : { var x = c.membre; x.ia = .claude; x.modele = "haiku"; return x }()) }; try? await Task.sleep(for: .milliseconds(200)) } }
         defer { oui.cancel() }
         if a[1] == "interrompre" {
             try await Task.sleep(for: .seconds(3)); let t = Date()

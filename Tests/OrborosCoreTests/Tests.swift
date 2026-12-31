@@ -18,6 +18,7 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
     func note(_ s: String) { v.withLock { journal.append(s) } }
     var fichiers = #"[{"chemin":"src/a.js","contenu":"1"},{"chemin":"../dehors.txt","contenu":"x"}]"#
     var demandes: [Demande] = []
+    var rangement = "", lectures: [String] = [], fiche = ""
     func demander(_ d: Demande) async throws -> Reponse {
         var u = Usage(d.membre.carte, modele: d.membre.modele); u.entree = 10; u.sortie = 5
         v.withLock { demandes.append(d) }
@@ -34,9 +35,12 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
         }
         if s.contains("\"action\"") { note("direct:\(d.membre.nom)"); return j(geste) }
         if s.contains("commande") { note("commande"); return j(#"{"commande":"node src/a.js","raison":"démarre"}"#) }
-        if s.contains("contenu") { note("fichiers:\(d.membre.nom)"); return j(#"{"message":"ok","fichiers":\#(fichiers)}"#) }
+        if s.contains("contenu") { note("fichiers:\(d.membre.nom)"); return j(#"{"message":"ok","fichiers":\#(fichiers)\#(rangement)}"#) }
+        if s.contains("deplacer") { note("ecrit:\(d.membre.nom)"); return rangement.isEmpty ? Reponse(texte: "fait", usages: [u]) : j(#"{"message":"rangé"\#(rangement)}"#) }
+        if s.contains("chemins") { note("github"); return j(#"{"chemins":\#(v.withLock { lectures.isEmpty ? "[]" : lectures.removeFirst() })}"#) }
         if s.contains("\"discussion\"") { note("tri"); return j(#"{"message":"idée","genre":"\#(genre)","retenir":\#(retenir)}"#) }
         if s.contains("taches") { note("plan"); return j(plan) }
+        if s.contains("talents") { note("role"); return j(fiche) }
         if s.contains("remarque") { note("avis:\(d.membre.nom)"); return j(v.withLock { avis.count > 1 ? avis.removeFirst() : avis[0] }) }
         if s.contains("prompt") { note("prompt:\(d.membre.nom)"); return j(#"{"message":"go","prompt":"un tacos"}"#) }
         note("bilan"); return j(#"{"message":"livré"}"#)
@@ -290,6 +294,108 @@ final class MoteurTests: XCTestCase {
 }
 
 @MainActor
+final class RecrutementTests: XCTestCase {
+    var ia: FausseIA!, m: Moteur!, id: UUID!, tmp: URL!, telecharges: [String] = []
+    let claude = Trouvee(.claude, titre: "Claude"), local = Trouvee(.ollama, "ministral-3:14b", titre: "m")
+    override func setUp() async throws {
+        tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        ia = FausseIA(); m = Moteur(ia: ia, stock: Stockage(racine: tmp.appendingPathComponent("a"), projets: tmp.appendingPathComponent("p")))
+        m.equipes = [Equipe(nom: "T", membres: [Membre(nom: "Chef", role: "r", ia: .claude, modele: "sonnet", teinte: .bleu, talents: [.texte])])]
+        m.reglages.proposerTests = false; m.disponibles = [claude, local]
+        m.tailleModele = { $0 == "phi4:14b" ? 9 : $0 == "geant:1b" ? 5000 : nil }
+        m.telechargeur = { [unowned self] n, f in f(0.5); await MainActor.run { telecharges.append(n) } }
+        id = try m.creer("Jeu")
+    }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: tmp) }
+    func plan(_ ia: String, _ nom: String = "Équilibreur") -> String { #"{"message":"ok","taches":[{"titre":"A","consigne":"c","responsable":"\#(nom)","genre":"texte"}],"recrues":[{"nom":"\#(nom)","role":"Tu équilibres.","ia":"\#(ia)","talents":["texte","avis"],"raison":"personne ne sait"}]}"# }
+    func proposer() async throws -> Candidat {
+        try m.envoyer("go", id)
+        for _ in 0..<200 where m.candidats.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        return try XCTUnwrap(m.candidats.first)
+    }
+    func testRienSansAccordPuisRecrute() async throws {
+        ia.plan = plan("claude:haiku"); let c = try await proposer()
+        XCTAssertEqual(m.equipeComplete(id).membres.count, 1); XCTAssertFalse(ia.journal.contains("Équilibreur"))
+        m.decider(c.id, .salon, c.membre); await m.attendreFin(id)
+        XCTAssertEqual(m.equipeComplete(id).membres.map(\.nom), ["Chef", "Équilibreur"]); XCTAssertEqual(m.equipes[0].membres.count, 1, "seulement dans ce salon")
+        XCTAssertEqual(m.projet(id)!.taches[0].responsable.nom, "Équilibreur"); XCTAssertEqual(m.equipeComplete(id).membres[1].modele, "haiku"); XCTAssertEqual(telecharges, [])
+    }
+    func testRefus() async throws {
+        ia.plan = plan("claude:haiku"); let c = try await proposer(); m.decider(c.id, .refuser, c.membre); await m.attendreFin(id)
+        XCTAssertEqual(m.equipeComplete(id).membres.count, 1); XCTAssertEqual(m.projet(id)!.taches[0].responsable.nom, "Chef"); XCTAssertEqual(m.projet(id)!.taches[0].etat, .finie)
+    }
+    func testDansLEquipeEtIAChoisieParLePatron() async throws {
+        ia.plan = plan("claude:haiku"); let c = try await proposer(); var x = c.membre; x.modele = "opus"
+        m.decider(c.id, .equipe, x); await m.attendreFin(id)
+        XCTAssertEqual(m.equipes[0].membres.last?.nom, "Équilibreur"); XCTAssertEqual(m.equipes[0].membres.last?.modele, "opus")
+    }
+    func testInstallationSeulementApresAccord() async throws {
+        ia.plan = plan("ollama:phi4:14b"); let c = try await proposer()
+        XCTAssertEqual(c.installer, "phi4:14b"); XCTAssertEqual(c.go, 9); XCTAssertEqual(telecharges, [])
+        m.decider(c.id, .salon, c.membre); await m.attendreFin(id)
+        XCTAssertEqual(telecharges, ["phi4:14b"]); XCTAssertEqual(m.equipeComplete(id).membres[1].modele, "phi4:14b"); XCTAssertTrue(m.installations.isEmpty)
+    }
+    func testModeleInconnuOuTropLourd() async throws {
+        for n in ["ollama:inconnu:1b", "ollama:geant:1b", "ollama:../../x"] {
+            ia.plan = plan(n); let c = try await proposer(); XCTAssertNil(c.installer, n); XCTAssertEqual(c.membre.ia, .claude, n)
+            m.decider(c.id, .refuser, c.membre); await m.attendreFin(id)
+        }
+        XCTAssertEqual(telecharges, [])
+    }
+    func testInstallationRatee() async throws {
+        m.telechargeur = { _, _ in throw Erreur.appel("coupé") }
+        ia.plan = plan("ollama:phi4:14b"); let c = try await proposer(); m.decider(c.id, .salon, c.membre); await m.attendreFin(id)
+        XCTAssertEqual(m.equipeComplete(id).membres[1].ia, .claude); XCTAssertEqual(m.projet(id)!.taches[0].etat, .finie)
+    }
+    func testInterrompreFermeLaProposition() async throws {
+        ia.plan = plan("claude:haiku"); _ = try await proposer(); m.arreter(id); await m.attendreFin(id)
+        XCTAssertTrue(m.candidats.isEmpty); XCTAssertEqual(m.equipeComplete(id).membres.count, 1)
+    }
+    func testDesactive() async throws {
+        m.reglages.recrutement = false; ia.plan = plan("claude:haiku"); try m.envoyer("go", id); await m.attendreFin(id)
+        XCTAssertTrue(m.candidats.isEmpty); XCTAssertEqual(m.equipeComplete(id).membres.count, 1)
+        XCTAssertFalse(ia.demandes.contains { $0.schema?.contains("recrues") == true })
+    }
+    func testRoleEcritPuisGarde() async throws {
+        ia.fiche = #"{"nom":"Testeur de combats","role":"Tu joues.","ia":"ollama:phi4:14b","talents":["texte","images","vol"],"symbole":"faux"}"#
+        let r = try await m.redigerRole("équilibre mes combats")
+        XCTAssertEqual(r.membre.nom, "Testeur de combats"); XCTAssertEqual(r.installer, "phi4:14b"); XCTAssertEqual(r.membre.talents, [.texte]); XCTAssertNil(r.membre.symbole)
+        m.garderRole(r.membre); var v = r.membre; v.role = "v2"; m.garderRole(v)
+        XCTAssertEqual(m.stock.roles().map(\.role), ["v2"], "même nom : mis à jour")
+    }
+    func testGitHubLuParLApp() async throws {
+        let lus = Boite(); m.lecteurGitHub = { c in lus.ajouter(c); return "3 issues ouvertes" }
+        ia.genre = "discussion"; ia.lectures = [#"["repos/a/b/issues?state=open"]"#, "[]"]
+        try m.envoyer("combien d'issues sur mon dépôt ?", id); await m.attendreFin(id); XCTAssertEqual(lus.l, [], "pas d'accès sans connexion")
+        m.equipes[0].membres[0].connexions = [.github]
+        try m.envoyer("combien d'issues sur mon dépôt ?", id); await m.attendreFin(id)
+        XCTAssertEqual(lus.l, ["repos/a/b/issues?state=open"]); XCTAssertTrue(ia.demandes.last!.prompt.contains("3 issues ouvertes"))
+        let n = ia.journal.filter { $0 == "github" }.count; try m.envoyer("bonjour", id); await m.attendreFin(id); XCTAssertEqual(ia.journal.filter { $0 == "github" }.count, n)
+    }
+}
+final class Boite: @unchecked Sendable { private let v = NSLock(); private(set) var l: [String] = []; func ajouter(_ s: String) { v.withLock { l.append(s) } } }
+
+final class ConnexionTests: XCTestCase {
+    func testGitHubSeulementEnLecture() {
+        for c in ["user/repos?sort=updated&per_page=30", "/repos/a/b", "repos/a/b.c/contents/src/x.swift", "repos/a/b/issues?state=open", "search/issues?q=repo:a/b+is:open", "repos/a/b/issues/3/comments"] { XCTAssertNotNil(GitHub.valide(c), c) }
+        for c in ["user", "user/keys", "--method DELETE", "repos/a/b -X DELETE", "repos/a/b/actions/secrets", "repos/a/b/hooks", "repos/a/b/../../../user", "graphql", "https://evil.com/repos/a/b", "repos/a/b\nrepos/c/d", "gists", "repos/a/b/keys", "repos/a/b/x/../hooks"] { XCTAssertNil(GitHub.valide(c), c) }
+    }
+    func testAllege() {
+        let s = GitHub.alleger(Data(#"[{"id":1,"name":"x","html_url":"h","keys_url":"k","private":true,"owner":{"login":"moi"},"body":null}]"#.utf8))
+        XCTAssertEqual(s, #"[{"html_url":"h","name":"x","private":true}]"#); XCTAssertEqual(GitHub.alleger(Data("# Titre".utf8)), "# Titre")
+    }
+    func testOutilsSansEcriture() {
+        for o in Connexion.allCases.flatMap(\.outils) { for x in ["create", "update", "delete", "trash", "share", "copy", "send", "respond", "move"] { XCTAssertFalse(o.lowercased().contains(x), o) } }
+        XCTAssertEqual(GitHub.connecteurs("claude.ai Google Drive: https://x - ✔ Connected\nclaude.ai Notion: https://x - ✔ Connected\nclaude.ai Google Calendar: https://x - ! Needs authentication\nplugin:x:google calendar: x - ✔ Connected"), [.drive, .notion])
+        var x = Membre(nom: "a", role: "", ia: .ollama, teinte: .bleu, talents: []); x.connexions = [.github, .drive]; XCTAssertEqual(x.acces, [.github])
+    }
+    func testObstacles() {
+        XCTAssertNotNil(Ollama.obstacle(40, maximum: 30, libre: 500)); XCTAssertNotNil(Ollama.obstacle(9, maximum: 30, libre: 12)); XCTAssertNil(Ollama.obstacle(9, maximum: 30, libre: 100))
+        for n in ["phi4:14b", "qwen2.5-coder:7b", "llama3"] { XCTAssertTrue(Ollama.valide(n)) }; for n in ["", "a/b", "../x", "x y", "http://x", "a:b:c"] { XCTAssertFalse(Ollama.valide(n), n) }
+    }
+}
+
+@MainActor
 final class ProjetExistantTests: XCTestCase {
     var ia: FausseIA!, m: Moteur!, tmp: URL!, vrai: URL!, id: UUID!
     let f = FileManager.default
@@ -326,6 +432,19 @@ final class ProjetExistantTests: XCTestCase {
         m.annulerApplication(id); await m.attendreFin(id)
         XCTAssertEqual(lire("src/a.js"), "ancien"); XCTAssertNil(lire("src/b.js"))
         XCTAssertEqual(m.changements[id]!.map(\.chemin), ["src/a.js", "src/b.js"], "le travail reste proposé"); XCTAssertEqual(m.projet(id)!.applications, [])
+    }
+    func testDeplacerEtSupprimer() async throws {
+        ia.fichiers = "[]"; ia.rangement = #","deplacer":[{"de":"src/a.js","vers":"code/a.js"},{"de":"lisez.md","vers":"../dehors.md"}],"supprimer":["lisez.md","../../x",".env"]"#
+        try await lancer()
+        XCTAssertEqual(lire("src/a.js"), "ancien"); XCTAssertEqual(lire("lisez.md"), "salut", "rien ne bouge sans accord")
+        let l = m.changements[id]!
+        XCTAssertEqual(l.filter(\.suppression).map(\.chemin), ["lisez.md", "src/a.js"]); XCTAssertEqual(l.filter(\.propose).map(\.chemin), ["code/a.js"], "une suppression n'est jamais cochée d'avance")
+        m.appliquer(l.map(\.chemin), id); await m.attendreFin(id)
+        XCTAssertNil(lire("src/a.js")); XCTAssertNil(lire("lisez.md")); XCTAssertEqual(lire("code/a.js"), "ancien"); XCTAssertEqual(lire(".env"), "SECRET=1"); XCTAssertEqual(m.changements[id], [])
+        m.annulerApplication(id); await m.attendreFin(id)
+        XCTAssertEqual(lire("src/a.js"), "ancien"); XCTAssertEqual(lire("lisez.md"), "salut"); XCTAssertNil(lire("code/a.js"))
+        m.rejeter(m.changements[id]!.map(\.chemin), id); await m.attendreFin(id)
+        XCTAssertEqual(m.changements[id], []); XCTAssertEqual(m.fichiers(id), ["lisez.md", "src/a.js"], "la copie redevient comme l'original")
     }
     func testAnnulerRespecteLesRetouches() async throws {
         try await lancer(); m.appliquer(["src/a.js", "src/b.js"], id); await m.attendreFin(id)
@@ -622,7 +741,7 @@ final class DetectionTests: XCTestCase {
     func testLectures() throws {
         XCTAssertEqual(Detection.modeles("Fetching available models...\ngem-low\tGemini (Low)\nerreur sans onglet\n").map(\.id), ["gem-low"])
         let a = try VraiesIA.lireAntigravity(Data(#"note {"status":"SUCCESS","response":"oui\n","duration_seconds":2,"usage":{"input_tokens":100,"output_tokens":5,"cache_read_tokens":60}}"#.utf8), erreurs: "", carte: c, modele: "")
-        XCTAssertEqual(a.texte, "oui"); XCTAssertEqual([a.usages[0].entree, a.usages[0].cacheLu, a.usages[0].sortie], [40, 60, 5])
+        XCTAssertEqual(a.texte, "oui"); XCTAssertEqual([a.usages[0].entree, a.usages[0].cacheLu, a.usages[0].sortie], [100, 60, 5])
         XCTAssertThrowsError(try VraiesIA.lireAntigravity(Data(#"{"status":"ERROR","response":"","error":"quota"}"#.utf8), erreurs: "", carte: c, modele: "")) { XCTAssertTrue($0.localizedDescription.contains("quota")) }
         let x = try VraiesIA.lireCodex(Data("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"salut\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":4,\"output_tokens\":2}}".utf8), erreurs: "", carte: c, modele: "")
         XCTAssertEqual(x.texte, "salut"); XCTAssertEqual(x.usages[0].entree, 6)
@@ -697,6 +816,15 @@ final class DetourageTests: XCTestCase {
             XCTAssertGreaterThan(doux, 50, "bords lissés")
             do { _ = try await Detourage.detourer(d.appendingPathComponent("\(n)-transparent.png")); XCTFail() } catch { XCTAssertTrue(error.localizedDescription.contains("déjà")) }
         }
+    }
+    func testTrous() async throws {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: d) }
+        let u = d.appendingPathComponent("anneau.png"); try Dessins.rond(fond: .white).write(to: u)
+        let a = try await Detourage.detourer(u), b = try await Detourage.detourer(u, trous: true)
+        XCTAssertEqual(NSBitmapImageRep(data: try Data(contentsOf: a))!.colorAt(x: 100, y: 100)!.alphaComponent, 1); XCTAssertEqual(NSBitmapImageRep(data: try Data(contentsOf: b))!.colorAt(x: 100, y: 100)!.alphaComponent, 0)
+        XCTAssertFalse(Detourage.estVidee(a.path)); XCTAssertTrue(Detourage.estVidee(b.path) && Detourage.estTransparente(b.path))
+        for x in [a, b] { XCTAssertEqual(Detourage.original(x.path), u.path) }
     }
     func testDegradeNEstPasUni() throws {
         let i = NSBitmapImageRep(data: Dessins.rond(degrade: true))!.cgImage!; XCTAssertNil(try Detourage.fondUni(i))

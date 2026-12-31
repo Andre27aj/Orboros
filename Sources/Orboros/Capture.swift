@@ -22,6 +22,13 @@ enum Capture {
         }
         let a = Accord(projet: UUID(), titre: "Calculer l'addition", commande: "node --test tests/addition.test.js", raison: "Vérifie que les totaux et la TVA sont justes.")
         for s in [false, true] { image(CarteAccord(accord: a) { _, _ in }.padding(20), 700, 300, s, sortie.appendingPathComponent("accord-\(s ? "sombre" : "clair").png")) }
+        let recrue = Candidat(projet: UUID(), membre: Membre(nom: "Équilibreur de combats", role: "Tu calcules la durée et le risque de chaque combat, puis tu rends un tableau des étages trop durs.", ia: .ollama, modele: "phi4:14b", teinte: .violet, symbole: "gamecontroller.fill", talents: [.texte]), raison: "Personne ici ne sait simuler tes combats, et tes données resteraient sur ton Mac.", installer: "phi4:14b", go: 9.1)
+        m.garderRole(recrue.membre)
+        for s in [false, true] {
+            let n = s ? "sombre" : "clair"
+            image(CarteRecrue(candidat: recrue, chef: "Claude") { _, _ in }.padding(20).environmentObject(m).environmentObject(cat), 640, 400, s, sortie.appendingPathComponent("recrue-\(n).png"))
+            image(NouveauMembre(type: { _ in recrue.membre }, ajouter: { _ in }).environmentObject(m).environmentObject(cat), 560, 640, s, sortie.appendingPathComponent("nouveau-\(n).png"))
+        }
         m.souvenirs = [Souvenir("Toujours en français"), Souvenir("J'aime les couleurs vives et les mises en page simples", salon: "Café Lune")]
         image(VueMemoire().environmentObject(m), 900, 520, false, sortie.appendingPathComponent("memoire.png"))
         if let p = m.projets.first, let f = p.messages.compactMap(\.livres).first {
@@ -35,7 +42,7 @@ enum Capture {
                 image(VueChangements(id: p.id, m.changements[p.id] ?? []).environmentObject(m), 1040, 640, s, sortie.appendingPathComponent("changements-\(s ? "sombre" : "clair").png"))
             }
         }
-        for s in [false, true] { image(VueEquipes().environmentObject(m).environmentObject(cat), 1060, 820, s, sortie.appendingPathComponent("equipes-\(s ? "sombre" : "clair").png")) }
+        for s in [false, true] { image(VueEquipes().environmentObject(m).environmentObject(cat), 1060, 1320, s, sortie.appendingPathComponent("equipes-\(s ? "sombre" : "clair").png")) }
         image(Accueil {}.environmentObject(m), 800, 500, false, sortie.appendingPathComponent("accueil.png"))
         image(VueReglages().environmentObject(m).environmentObject(cat).environmentObject(Majeur()), 560, 640, false, sortie.appendingPathComponent("reglages.png"))
     }

@@ -40,9 +40,13 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 ## Bon à savoir
 
 - **IA déjà installées :** l'app repère Claude Code, Antigravity (`agy`), Codex et tes modèles Ollama, et propose de les ajouter à l'équipe. Antigravity sait aussi créer des images, sans passer par Chrome. Antigravity et Codex n'ont accès ni à tes fichiers personnels ni au reste du Mac.
+- **Rôles sur mesure :** décris en une phrase la personne qu'il te faut, l'app écrit son rôle et choisit son IA. Garde-le dans **Mes rôles** pour tes autres équipes.
+- **Recrutement :** s'il manque une spécialité, le chef propose une recrue. Tu choisis son IA, puis tu acceptes ou refuses.
+- **Modèles locaux :** l'app propose des modèles Ollama adaptés à ton Mac et les installe quand tu cliques, taille annoncée avant.
+- **Connexions :** un membre peut consulter GitHub, Google Drive, Notion ou Google Agenda, en lecture seule. GitHub utilise ton compte `gh` ; les autres, les connecteurs de ton compte Claude, donc seulement avec un membre Claude.
 - **Une seule IA :** écris `@Gemini` ou `@Claude` pour ne parler qu'à elle.
-- **Fond transparent :** demande-le dans ton message, ou clique sur **Fond transparent** sous une image. Le découpage se fait sur ton Mac, sans token, et l'original est gardé. Un trou au milieu de l'objet (une anse, un anneau) garde la couleur du fond.
-- **Projet existant :** à la création d'un salon, choisis **Projet existant…**. L'équipe travaille sur une copie du dossier, tu relis chaque différence, puis tu appliques ce que tu gardes. Les anciens fichiers sont sauvegardés et la dernière application s'annule en un clic. Les fichiers cachés, les clés reconnues à leur nom et les paquets installés ne sont pas copiés ; le reste peut être lu par les IA de l'équipe. L'équipe ne peut pas supprimer de fichier.
+- **Fond transparent :** demande-le dans ton message, ou clique sur **Fond transparent** sous une image. Le découpage se fait sur ton Mac, sans token, et l'original est gardé. Un trou au milieu de l'objet (une anse, un anneau) garde la couleur du fond. **Vider les trous** rend aussi transparent l'intérieur d'un anneau ou d'une anse.
+- **Projet existant :** à la création d'un salon, choisis **Projet existant…**. L'équipe travaille sur une copie du dossier, tu relis chaque différence, puis tu appliques ce que tu gardes. Les anciens fichiers sont sauvegardés et la dernière application s'annule en un clic. Les fichiers cachés, les clés reconnues à leur nom et les paquets installés ne sont pas copiés ; le reste peut être lu par les IA de l'équipe. L'équipe ne peut pas supprimer de fichier. Une suppression n'est jamais cochée d'avance, demande une confirmation et passe par la corbeille.
 - **Séries d'images :** « 10 icônes, même style ». L'équipe dessine d'abord un modèle ; une fois validé, il sert de référence aux autres (20 images au maximum), puis une planche les compare.
 - **Reprise :** après une fermeture, un arrêt ou une limite atteinte, **Reprendre** repart de ce qui n'était pas fini. Le Mac ne se met pas en veille tout seul pendant un travail.
 - **Petites demandes :** une image ou un texte court se fait sans débat ni bilan. Ça se désactive dans les Réglages.
@@ -65,6 +69,7 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 - `scripts/build.sh` construit `dist/Orboros.app` ; `scripts/build.sh public` construit le `.zip` à publier
 - `swift test --disable-swift-testing` : tests du moteur avec de fausses IA
 - `swift run essai projet|interrompre|equipe-dev|equipe-locale|image|gemini|local "texte" [fichiers…]` : essai réel, hors des vrais salons
+- `Orboros --clics <dossier vide>` : presse les vrais boutons sur des données d'essai
 - `Orboros --capture <données> <projets> <sortie>` : dessine les écrans en PNG
 
 Le déroulé est dans `Sources/OrborosCore/Moteur.swift`, les équipes dans `Equipes.swift`, les appels aux IA dans `Fournisseurs.swift`.

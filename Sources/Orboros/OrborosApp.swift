@@ -49,7 +49,7 @@ struct Racine: View {
                             Spacer()
                             if m.enPause.contains(p.id) { Image(systemName: "pause.fill").foregroundStyle(.secondary) }
                             else { ForEach(m.equipe(p.id).membres.filter { m.activite($0.id, p.id).actif }) { Voyant(couleur: $0.teinte.couleur, allume: true) } }
-                            if m.accords.contains(where: { $0.projet == p.id }) { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(Teinte.ambre.couleur).help("Ton accord est demandé") }
+                            if m.accords.contains(where: { $0.projet == p.id }) || m.candidats.contains(where: { $0.projet == p.id }) { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(Teinte.ambre.couleur).help("Ton accord est demandé") }
                             if !m.enMarche.contains(p.id), p.taches.contains(where: { $0.etat == .aValider }) { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(Teinte.ambre.couleur).help("Quelque chose à valider") }
                         }
                         .tag(Ecran.salon(p.id))
@@ -78,7 +78,9 @@ struct Racine: View {
             case nil: Accueil { creation = true }
             }
         }
+        .onChange(of: cat.trouvees, initial: true) { m.disponibles = cat.trouvees.filter { $0.souci == nil } }
         .task {
+            m.modeleInstalle = { cat.ollama = await VraiesIA.modelesOllama() }
             await cat.actualiser(m.reglages.services)
             m.premierLancement(ollama: cat.ollama ?? [])
             // Gemini passe par Chrome : autant qu'il soit déjà prêt, si une équipe s'en sert.
@@ -196,7 +198,8 @@ struct VueReglages: View {
             }
             Section {
                 Toggle("Aller vite pour les petites demandes", isOn: $m.reglages.modeRapide)
-            } header: { Text("Travail") } footer: { Text("Une image ou un texte court se fait sans débat ni bilan. Les vrais projets passent toujours par toute l'équipe.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
+                Toggle("Le chef peut proposer de recruter", isOn: $m.reglages.recrutement)
+            } header: { Text("Travail") } footer: { Text("Une image ou un texte court se fait sans débat ni bilan. Les vrais projets passent toujours par toute l'équipe. Une recrue n'arrive jamais sans ton accord.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
             Section("Code") {
                 Toggle("Proposer de tester le code produit", isOn: $m.reglages.proposerTests)
             }

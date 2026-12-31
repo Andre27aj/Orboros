@@ -95,7 +95,11 @@ enum Enclos {
         let bac = t.path.hasPrefix("/var/") ? "/private" + t.path : t.path
         try f.createDirectory(atPath: bac + "/tmp", withIntermediateDirectories: true); try f.createDirectory(atPath: bac + "/vide", withIntermediateDirectories: true)
         defer { try? f.removeItem(atPath: bac) }
-        for p in pieces { try f.copyItem(atPath: p.path, toPath: bac + "/vide/" + p.lastPathComponent) }
+        for p in pieces {
+            // Une référence n'a pas besoin de sa taille réelle : plus petite, elle coûte moins de tokens.
+            if let j = Jointes.jpeg(p, max: 768), ["jpg", "jpeg"].contains(p.pathExtension.lowercased()) { try j.write(to: URL(fileURLWithPath: bac + "/vide/" + p.lastPathComponent)) }
+            else { try f.copyItem(atPath: p.path, toPath: bac + "/vide/" + p.lastPathComponent) }
+        }
         do {
             return try await Processus.lancer("sandbox-exec", ["-D", "MAISON=\(Outils.maison)", "-D", "ETAT=\(Outils.maison)/\(etat)", "-D", "BAC=\(bac)", "-p", profil, "/usr/bin/env", "TMPDIR=\(bac)/tmp", p] + args, entree: entree, dossier: bac + "/vide", delai: delai)
         } catch Erreur.delai { throw Erreur.delai(nom == "agy" ? "Antigravity" : "Codex") }
@@ -116,7 +120,7 @@ extension VraiesIA {
         let debut = Date(), refs = pieces.filter(Jointes.estImage)
         var a = ["--no-server", "--disable-slash-commands", "--output-format", "json"]
         if !membre.modele.isEmpty { a += ["--model", membre.modele] }
-        let q = "Crée une seule image avec ton outil de génération d'images, une seule fois, puis réponds par une phrase courte. N'écris aucun autre fichier.\(refs.isEmpty ? "" : " Images de référence, dans le dossier courant : \(refs.map(\.lastPathComponent).joined(separator: ", ")).")\n\nImage : \(prompt)"
+        let q = "Crée une seule image avec ton outil de génération d'images, une seule fois, puis réponds par une phrase courte. N'écris aucun autre fichier.\(refs.isEmpty ? "" : " Images de référence, dans le dossier courant : \(refs.map(\.lastPathComponent).joined(separator: ", ")). Donne directement ces fichiers en référence à l'outil d'image, sans les ouvrir ni les analyser avant, et ne relis pas l'image obtenue.")\n\nImage : \(prompt)"
         let s = try await Enclos.lancer("agy", a + ["-p", q], etat: ".gemini/antigravity-cli", pieces: refs, delai: 300)
         var r = try Self.lireAntigravity(s.sortie, erreurs: s.erreurs, carte: membre.carte, modele: membre.modele)
         r.usages[0].image = true
@@ -161,7 +165,8 @@ extension VraiesIA {
         let u = j["usage"] as? [String: Any] ?? [:]
         var x = Usage(carte, modele: modele.isEmpty ? "antigravity" : modele)
         x.cacheLu = u["cache_read_tokens"] as? Int ?? 0
-        x.entree = max(0, (u["input_tokens"] as? Int ?? 0) - x.cacheLu)
+        // Vérifié en vrai : le cache est compté à part, il peut même dépasser input_tokens.
+        x.entree = u["input_tokens"] as? Int ?? 0
         x.sortie = u["output_tokens"] as? Int ?? 0
         x.duree = j["duration_seconds"] as? Double ?? 0
         var r = Reponse(texte: rep, usages: [x]); r.discussion = j["conversation_id"] as? String

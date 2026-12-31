@@ -78,15 +78,18 @@ struct Salon: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         if p.messages.isEmpty { vide }
-                        ForEach(p.messages) { x in Ligne(message: x, dossier: p.dossier, tache: validation(x), serie: x.tache.flatMap { m.serieEnAttente($0, id) }, serieAValider: x.serie.map { s in p.taches.contains { $0.serie == s && $0.etat == .aValider } } ?? false, validerSerie: { m.validerSerie($0, id) }, occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }, transparente: { m.rendreTransparente($0.id, id) }, montrer: montrer) }
+                        ForEach(p.messages) { x in Ligne(message: x, dossier: p.dossier, tache: validation(x), serie: x.tache.flatMap { m.serieEnAttente($0, id) }, serieAValider: x.serie.map { s in p.taches.contains { $0.serie == s && $0.etat == .aValider } } ?? false, validerSerie: { m.validerSerie($0, id) }, occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }, transparente: { Detourage.estTransparente($0.fichier ?? "") ? m.viderTrous($0.id, id) : m.rendreTransparente($0.id, id) }, montrer: montrer) }
                         ForEach(m.equipe(id).membres.filter { m.activite($0.id, id).actif }) { a in EnTrain(membre: a, activite: m.activite(a.id, id), pause: pause) }
                         ForEach(m.accords.filter { $0.projet == id }) { a in CarteAccord(accord: a) { m.repondre(a.id, $0, toujours: $1) }.padding(.leading, 48) }
+                        ForEach(m.candidats.filter { $0.projet == id }) { c in CarteRecrue(candidat: c, chef: m.equipe(id).chef?.nom ?? "Le chef") { m.decider(c.id, $0, $1) }.padding(.leading, 48) }
+                        if marche { ForEach(m.installations.sorted { $0.key < $1.key }, id: \.key) { k, v in ProgresModele(modele: k, avance: v).padding(.leading, 48) } }
                         if !marche { decisions.padding(.leading, 48) }
                         Color.clear.frame(height: 1).id("bas")
                     }.padding(.horizontal, 28).padding(.vertical, 26).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
                 }
                 .defaultScrollAnchor(.bottom)
                 .onChange(of: m.accords.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
+                .onChange(of: m.candidats.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
                 .onChange(of: marche) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
                 .onChange(of: p.messages.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
             }
@@ -232,6 +235,7 @@ struct Ligne: View {
             else if t.etat == .aValider { Button { valider(t) } label: { Label("Valider", systemImage: "checkmark.circle.fill") }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A))) }
             else if t.etat == .finie { Label("Validée", systemImage: "checkmark.circle.fill").fontWeight(.semibold).foregroundStyle(Teinte.vert.couleur) }
             Button { refaire(t) } label: { Label("Refaire", systemImage: "arrow.clockwise") }.buttonStyle(Touche(couleur: teinte(0xC4502F, 0xC9523A))).disabled(occupe)
+            if let f = t.fichier, Detourage.estTransparente(f) { Button { transparente(t) } label: { Label(Detourage.estVidee(f) ? "Remettre les trous" : "Vider les trous", systemImage: "circle.dashed") }.buttonStyle(Touche(couleur: teinte(0x5B4BC4, 0x6656CF))).disabled(occupe).help(Detourage.estVidee(f) ? "Revient à la version où l'intérieur garde la couleur du fond" : "Rend aussi transparent l'intérieur d'un anneau ou d'une anse. À éviter si le sujet a de vraies zones de la couleur du fond.") }
             if let f = t.fichier, !Detourage.estTransparente(f) { Button { transparente(t) } label: { Label("Fond transparent", systemImage: "square.dashed") }.buttonStyle(Touche(couleur: teinte(0x5B4BC4, 0x6656CF))).disabled(occupe).help("Retire le fond sur ton Mac, sans utiliser de tokens") }
             if t.genre == .image3d && t.etat == .finie { Button { troisD(t) } label: { Label("Créer en 3D dans Roblox Studio", systemImage: "cube.fill") }.buttonStyle(Touche(couleur: teinte(0x1F63DB, 0x2A6BDB))).disabled(occupe) }
         }

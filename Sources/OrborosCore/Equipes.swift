@@ -58,6 +58,8 @@ public struct Membre: Codable, Hashable, Identifiable, Sendable {
     public var teinte: Teinte
     public var symbole: String?
     public var talents: Set<Talent>
+    /// Ce qu'il peut consulter hors du projet.
+    public var connexions: Set<Connexion>?
     public init(nom: String, role: String, ia: IA, modele: String = "", service: UUID? = nil, teinte: Teinte, symbole: String? = nil, talents: Set<Talent>) {
         self.nom = nom; self.role = role; self.ia = ia; self.modele = modele; self.service = service; self.teinte = teinte; self.symbole = symbole; self.talents = talents
     }
@@ -218,6 +220,7 @@ public enum Trousseau {
 
 // MARK: Fichiers proposés par une IA qui ne sait pas écrire elle-même
 
+public struct Deplacement: Codable, Sendable { public var de: String; public var vers: String }
 public struct FichierPropose: Codable, Sendable { public var chemin: String; public var contenu: String }
 
 public enum Ecriture {
@@ -235,6 +238,24 @@ public enum Ecriture {
             if (try? FileManager.default.destinationOfSymbolicLink(atPath: x.path)) != nil { return nil }
         }
         return u
+    }
+    /// Déplace ou retire des fichiers du dossier de travail. Ce qui est retiré va à la corbeille.
+    static func ranger(_ deplacer: [Deplacement], _ supprimer: [String], dans dossier: String) -> (faits: [String], refuses: [String]) {
+        let f = FileManager.default; var ok: [String] = [], non: [String] = []
+        func fichier(_ c: String) -> URL? {
+            var d: ObjCBool = false
+            guard let u = cible(c, dans: dossier), !c.hasPrefix(Jointes.dossier + "/"), f.fileExists(atPath: u.path, isDirectory: &d), !d.boolValue else { return nil }
+            return u
+        }
+        for x in deplacer.prefix(100) {
+            guard let a = fichier(x.de), let b = cible(x.vers, dans: dossier), !f.fileExists(atPath: b.path) else { non.append(x.de); continue }
+            do { try f.createDirectory(at: b.deletingLastPathComponent(), withIntermediateDirectories: true); try f.moveItem(at: a, to: b); ok.append("\(x.de) → \(x.vers)") } catch { non.append(x.de) }
+        }
+        for x in supprimer.prefix(100) {
+            guard let u = fichier(x) else { non.append(x); continue }
+            do { try f.trashItem(at: u, resultingItemURL: nil); ok.append("\(x) retiré") } catch { non.append(x) }
+        }
+        return (ok, non)
     }
     public static func ecrire(_ l: [FichierPropose], dans dossier: String) throws -> (ecrits: [String], refuses: [String]) {
         var ok: [String] = [], non: [String] = []

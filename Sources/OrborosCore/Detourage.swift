@@ -7,6 +7,15 @@ import Vision
 /// Retire le fond d'une image, sur ce Mac, sans appeler d'IA. L'original n'est jamais modifié.
 public enum Detourage {
     static let suffixe = "-transparent.png"
+    static let suffixeVide = "-vide-transparent.png"
+    /// Les trous du sujet ont aussi été vidés.
+    public static func estVidee(_ chemin: String) -> Bool { chemin.hasSuffix(suffixeVide) }
+    /// L'image d'avant, posée à côté.
+    public static func original(_ f: String) -> String {
+        guard estTransparente(f) else { return f }
+        let b = String(f.dropLast(estVidee(f) ? suffixeVide.count : suffixe.count))
+        return ["png", "jpg", "jpeg", "webp"].map { b + "." + $0 }.first { FileManager.default.fileExists(atPath: $0) } ?? f
+    }
     public static func estTransparente(_ chemin: String) -> Bool { chemin.hasSuffix(suffixe) }
 
     /// Le patron veut-il un fond transparent ? « Un vase transparent » ne compte pas.
@@ -19,11 +28,11 @@ public enum Detourage {
     }
 
     /// Rend le chemin de la nouvelle image, posée à côté de l'original.
-    public static func detourer(_ source: URL) async throws -> URL {
+    public static func detourer(_ source: URL, trous: Bool = false) async throws -> URL {
         try await Task.detached(priority: .userInitiated) {
             guard let s = CGImageSourceCreateWithURL(source as CFURL, nil), let i = CGImageSourceCreateImageAtIndex(s, 0, nil) else { throw Erreur.appel("Image illisible.") }
-            guard let r = try fondUni(i) ?? sujet(i) else { throw Erreur.appel("Le sujet ne se distingue pas assez du fond.") }
-            let vers = source.deletingLastPathComponent().appendingPathComponent(source.deletingPathExtension().lastPathComponent + suffixe)
+            guard let r = try fondUni(i, trous: trous) ?? (trous ? nil : sujet(i)) else { throw Erreur.appel(trous ? "Les trous ne se vident que sur un fond d'une seule couleur." : "Le sujet ne se distingue pas assez du fond.") }
+            let vers = source.deletingLastPathComponent().appendingPathComponent(source.deletingPathExtension().lastPathComponent + (trous ? suffixeVide : suffixe))
             guard let d = CGImageDestinationCreateWithURL(vers as CFURL, UTType.png.identifier as CFString, 1, nil) else { throw Erreur.appel("Impossible d'écrire l'image.") }
             CGImageDestinationAddImage(d, r, nil)
             guard CGImageDestinationFinalize(d) else { throw Erreur.appel("Impossible d'écrire l'image.") }
@@ -32,7 +41,7 @@ public enum Detourage {
     }
 
     /// Fond d'une seule couleur : on part des bords, donc un reflet blanc à l'intérieur du sujet reste. nil si le fond n'est pas uni.
-    static func fondUni(_ i: CGImage) throws -> CGImage? {
+    static func fondUni(_ i: CGImage, trous: Bool = false) throws -> CGImage? {
         let l = i.width, h = i.height, n = l * h, seuil = 28
         guard l > 8, h > 8, n <= 64_000_000, let c = CGContext(data: nil, width: l, height: h, bitsPerComponent: 8, bytesPerRow: l * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let brut = c.data else { return nil }
         c.draw(i, in: CGRect(x: 0, y: 0, width: l, height: h))
@@ -55,6 +64,15 @@ public enum Detourage {
         for j in bord where zone[j] == 0 && ecart(j) <= seuil { zone[j] = 1; pile.append(j) }
         var vide = pile
         while let j = pile.popLast() { voisins(j) { if zone[$0] == 0 && ecart($0) <= seuil { zone[$0] = 1; pile.append($0); vide.append($0) } } }
+        if trous {
+            // Une plage fermée de la couleur exacte du fond, assez grande pour ne pas être un simple reflet.
+            var vu = [Bool](repeating: false, count: n)
+            for d in 0..<n where zone[d] == 0 && !vu[d] && ecart(d) <= 10 {
+                var plage = [d], k = 0; vu[d] = true
+                while k < plage.count { voisins(plage[k]) { if zone[$0] == 0 && !vu[$0] && ecart($0) <= seuil { vu[$0] = true; plage.append($0) } }; k += 1 }
+                if plage.count * 4000 >= n { for j in plage { zone[j] = 1 }; vide += plage }
+            }
+        }
         guard vide.count * 100 >= n * 2, vide.count * 1000 <= n * 995 else { return nil }
         var contour: [Int] = [], front = vide
         for k in UInt8(2)...3 {

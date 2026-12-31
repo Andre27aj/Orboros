@@ -12,6 +12,13 @@ final class Catalogue: ObservableObject {
     @Published var services: [UUID: [String]] = [:]
     @Published var erreurs: [UUID: String] = [:]
     @Published var mac = Detection.Resultat()
+    /// nil tant qu'on n'a pas vérifié.
+    @Published var connexions: Set<Connexion>?
+    private var verifieLe = Date.distantPast
+    func verifier() async {
+        guard Date().timeIntervalSince(verifieLe) > 120 else { return }
+        verifieLe = Date(); connexions = await GitHub.connexions()
+    }
     @Published private var vues = Set(UserDefaults.standard.stringArray(forKey: "iaVues") ?? [])
     private var derniere = Date.distantPast
     static let modelesClaude = ["haiku", "sonnet", "opus", "fable"]
@@ -74,6 +81,7 @@ struct VueEquipes: View {
     @State private var choisie: UUID?
     @State private var membre: UUID?
     @State private var aSupprimer = false
+    @State private var creation = false
 
     private var i: Int { m.equipes.firstIndex { $0.id == choisie } ?? 0 }
     private var e: Equipe { m.equipes[i] }
@@ -93,6 +101,7 @@ struct VueEquipes: View {
         // Sans ça, macOS sélectionne le nom de l'équipe dès l'ouverture.
         .onAppear { DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) } }
         .onDisappear { cat.marquerVues() }
+        .sheet(isPresented: $creation) { NouveauMembre(type: nouveau, ajouter: brancher) }
         .toolbar { Button { Task { await cat.actualiser(m.reglages.services) } } label: { Label("Actualiser", systemImage: "arrow.clockwise") }.help("Chercher à nouveau les IA disponibles") }
         .confirmationDialog("Supprimer l'équipe « \(e.nom) » ?", isPresented: $aSupprimer) {
             Button("Supprimer", role: .destructive) { let x = i; choisie = nil; membre = nil; m.equipes.remove(at: x) }
@@ -129,15 +138,11 @@ struct VueEquipes: View {
                     }
             }
             if !max {
-                Menu {
-                    ForEach(RoleType.tous) { r in Button { brancher(nouveau(pour: r)) } label: { Label(r.nom, systemImage: r.symbole) } }
-                    Divider()
-                    Button("Rôle libre") { brancher(nouveau(pour: nil)) }
-                } label: {
+                Button { creation = true } label: {
                     VStack(spacing: 10) { Image(systemName: "plus").font(.system(size: 24, weight: .medium)); Text("Ajouter un membre").font(.system(size: 13, weight: .medium)) }
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(height: 190).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).menuIndicator(.hidden)
+                .buttonStyle(.plain)
                 .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])) }
             }
         }
@@ -225,7 +230,6 @@ struct Fiche: View {
     var chef: () -> Void, retirer: () -> Void
     @State private var nom = ""
     @FocusState private var ecritNom: Bool
-    private static let symboles = ["paintpalette.fill", "chevron.left.forwardslash.chevron.right", "pencil.line", "magnifyingglass", "checkmark.seal", "exclamationmark.bubble", "megaphone.fill", "building.columns.fill", "lightbulb.fill", "chart.bar.fill", "graduationcap.fill", "gamecontroller.fill", "music.note", "globe", "shield.fill"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -248,16 +252,23 @@ struct Fiche: View {
                         champ("Symbole") {
                             LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 8), alignment: .leading, spacing: 6) {
                                 symbole(nil)
-                                ForEach(Self.symboles, id: \.self) { symbole($0) }
+                                ForEach(Membre.symboles, id: \.self) { symbole($0) }
                             }
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 16) {
                         champ("Rôle, écrit comme si tu lui parlais") {
-                            TextEditor(text: $membre.role).font(.system(size: 13)).scrollContentBackground(.hidden).padding(8).frame(height: 112)
+                            TextEditor(text: $membre.role).font(.system(size: 13)).scrollContentBackground(.hidden).padding(8).frame(height: 160)
                                 .background(Console.creux, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Rôle")
                         }
-                        Menu("Reprendre un rôle type") { ForEach(RoleType.tous) { r in Button { membre.role = r.role; membre.talents = r.talents; membre.symbole = r.symbole } label: { Label(r.nom, systemImage: r.symbole) } } }.fixedSize()
+                        HStack {
+                        Menu("Reprendre un rôle") {
+                            if !m.roles.isEmpty { Section("Mes rôles") { ForEach(m.roles) { r in Button(r.nom) { membre.role = r.role; membre.talents = r.talents; membre.symbole = r.symbole; membre.connexions = r.connexions } } } }
+                            Section("Prêts à l'emploi") { ForEach(RoleType.tous) { r in Button { membre.role = r.role; membre.talents = r.talents; membre.symbole = r.symbole } label: { Label(r.nom, systemImage: r.symbole) } } }
+                        }.fixedSize()
+                            let garde = m.roles.contains { $0.nom == membre.nom && $0.role == membre.role && $0.talents == membre.talents && $0.ia == membre.ia && $0.modele == membre.modele && $0.connexions == membre.connexions }
+                            Button(garde ? "Gardé dans mes rôles" : "Garder dans mes rôles") { m.garderRole(membre) }.disabled(garde || membre.role.isEmpty).help("Pour le réutiliser dans une autre équipe")
+                        }
                         champ("Dans l'équipe, ce membre peut") {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(Talent.allCases, id: \.self) { t in
@@ -268,6 +279,7 @@ struct Fiche: View {
                                 }
                             }
                         }
+                        champ("Il peut consulter") { ChoixConnexions(membre: $membre) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 HStack {
@@ -316,6 +328,7 @@ struct ChoixIA: View {
     @EnvironmentObject var m: Moteur
     @EnvironmentObject var cat: Catalogue
     @Binding var membre: Membre
+    var installer = true
     var body: some View {
         champ("IA") { choixIA }
         champ("Modèle") { choixModele }
@@ -344,7 +357,14 @@ struct ChoixIA: View {
         case .claude: liste(Catalogue.modelesClaude) { $0.capitalized }
         case .gemini: Text("Celui de ton compte Gemini").foregroundStyle(.secondary)
         case .geminiCLI: Text("Celui réglé dans gemini").foregroundStyle(.secondary)
-        case .ollama: liste(cat.ollama ?? []) { $0 }
+        case .ollama:
+            VStack(alignment: .leading, spacing: 8) {
+                liste(cat.ollama ?? []) { $0 }
+                if installer {
+                    if !membre.modele.isEmpty, !(cat.ollama ?? []).contains(membre.modele) { Installation(modele: membre.modele) }
+                    MenuModeles { v in var n = membre; n.modele = v; n.accorder(depuis: membre); membre = n }
+                }
+            }
         case .codex: Text("Celui réglé dans Codex").foregroundStyle(.secondary)
         case .antigravity:
             let noms = Dictionary(cat.mac.modelesAntigravity.map { ($0.id, $0.nom) }, uniquingKeysWith: { a, _ in a })
@@ -361,7 +381,7 @@ struct ChoixIA: View {
     private func liste(_ l: [String], _ titre: @escaping (String) -> String) -> some View {
         Picker("Modèle", selection: .init(get: { membre.modele }, set: { v in var n = membre; n.modele = v; n.accorder(depuis: membre); membre = n })) {
             ForEach(l, id: \.self) { Text(titre($0)).tag($0) }
-            if !l.contains(membre.modele) { Text(membre.modele.isEmpty ? "Choisis un modèle" : "\(membre.modele) (absent)").tag(membre.modele) }
+            if !l.contains(membre.modele) { Text(membre.modele.isEmpty ? "Choisis un modèle" : "\(membre.modele) (pas installé)").tag(membre.modele) }
         }.labelsHidden()
     }
 }
