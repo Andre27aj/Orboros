@@ -10,7 +10,7 @@ struct OrborosApp: App {
             Racine().environmentObject(m).environmentObject(cat).environmentObject(maj).frame(minWidth: 980, minHeight: 560)
                 .task { await maj.surveiller() }
                 // Essai de bout en bout : redémarre dès qu'une version est prête.
-                .onChange(of: maj.etat) { if case .prete = maj.etat, Majeur.essai != nil { maj.redemarrer(m) } }
+                .onChange(of: maj.etat) { if maj.etat.redemarrable, Majeur.essai != nil { maj.redemarrer(m) } }
         }
         .defaultSize(width: 1320, height: 820)
         .commands { CommandGroup(replacing: .newItem) { Button("Nouveau salon") { NotificationCenter.default.post(name: .nouveauSalon, object: nil) }.keyboardShortcut("n"); Button("Renommer le salon…") { NotificationCenter.default.post(name: .renommerSalon, object: nil) }.keyboardShortcut("r") } }

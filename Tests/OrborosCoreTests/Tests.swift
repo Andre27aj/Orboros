@@ -335,6 +335,14 @@ final class MiseAJourTests: XCTestCase {
         try Data("x".utf8).write(to: p.app.appendingPathComponent("Contents/MacOS/Orboros"))
         XCTAssertThrowsError(try m.installer(p)); XCTAssertEqual(MiseAJour.info(m.app)?.version, "0.4.0")
     }
+    func testRemplaceeSurLeMac() throws {
+        let u = try app("ici", "0.4.0"), m = MiseAJour(app: u), e = m.empreinte
+        XCTAssertNotNil(e); XCTAssertFalse(m.remplacee(depuis: e)); XCTAssertFalse(m.remplacee(depuis: nil))
+        // Même numéro de version : c'est le cas des constructions locales.
+        _ = try FileManager.default.replaceItemAt(u, withItemAt: try app("neuve", "0.4.0"))
+        XCTAssertTrue(m.remplacee(depuis: e))
+        try Data("x".utf8).write(to: u.appendingPathComponent("Contents/MacOS/Orboros")); XCTAssertFalse(m.remplacee(depuis: e), "copie incomplète")
+    }
     func testVersions() {
         XCTAssertTrue(MiseAJour.plusRecente("0.10.0", que: "0.9.9")); XCTAssertTrue(MiseAJour.plusRecente("1.0", que: "0.9.9")); XCTAssertFalse(MiseAJour.plusRecente("1.0", que: "1.0.0")); XCTAssertFalse(MiseAJour.plusRecente("beta", que: "0.1")); XCTAssertFalse(MiseAJour.plusRecente("", que: "0.1"))
         XCTAssertEqual(Data(base64Encoded: MiseAJour.clePublique)?.count, 32)

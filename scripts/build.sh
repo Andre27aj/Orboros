@@ -11,7 +11,9 @@ if [[ $MODE == public ]]; then
   BIN=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Orboros; A=dist/public/Orboros.app; ID=-
 else
   swift build -c release --product Orboros
-  BIN=.build/release/Orboros; A=dist/Orboros.app
+  BIN=.build/release/Orboros
+  # Montée à part puis échangée d'un coup : l'app ouverte n'est pas abîmée et remarque la nouvelle version.
+  A=$(mktemp -d "${TMPDIR:-/tmp}/orboros.XXXXXX")/Orboros.app
   # Certificat stable : macOS garde les autorisations d'un build à l'autre.
   ID=$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')
 fi
@@ -36,4 +38,8 @@ cat > "$A/Contents/Info.plist" <<P
 </dict></plist>
 P
 codesign --force --sign "${ID:--}" "$A"
-if [[ $MODE == public ]]; then ditto -c -k --norsrc --noextattr --keepParent "$A" dist/public/Orboros.zip; swift scripts/signer.swift dist/public/Orboros.zip; echo "OK dist/public/Orboros.zip et sa signature (.sig) : publier les deux"; else echo "OK $A"; fi
+if [[ $MODE == public ]]; then ditto -c -k --norsrc --noextattr --keepParent "$A" dist/public/Orboros.zip; swift scripts/signer.swift dist/public/Orboros.zip; echo "OK dist/public/Orboros.zip et sa signature (.sig) : publier les deux"; else
+  mkdir -p dist
+  swift scripts/echanger.swift "$A" dist/Orboros.app
+  echo "OK dist/Orboros.app"
+fi

@@ -75,6 +75,17 @@ public struct MiseAJour: Sendable {
     }
     public static func jeter(_ p: Prete) { try? FileManager.default.removeItem(at: p.dossier) }
 
+    /// Change dès que l'app est remplacée sur le disque.
+    public var empreinte: String? {
+        guard let i = Self.info(app), let a = try? FileManager.default.attributesOfItem(atPath: app.appendingPathComponent("Contents/MacOS/Orboros").path) else { return nil }
+        return "\(i.version) \(a[.systemFileNumber] ?? "") \((a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+    }
+    /// Une autre copie complète et valide a pris la place de celle qui tourne.
+    public func remplacee(depuis e: String?) -> Bool {
+        guard let e, let n = empreinte, n != e else { return false }
+        return Self.intacte(app)
+    }
+
     /// Rouvre l'app dès que celle-ci sera fermée.
     public func rouvrirApresFermeture() {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh")
