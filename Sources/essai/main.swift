@@ -3,7 +3,7 @@ import Foundation
 import OrborosCore
 // Essais réels, hors de l'app et de ses vrais salons.
 let a = CommandLine.arguments
-guard a.count > 2 else { print("essai gemini|local|image|mac|maj|onglets|projet|interrompre|equipe-locale|equipe-dev \"texte\" [fichiers…]"); exit(2) }
+guard a.count > 2 else { print("essai gemini|local|image|mac|maj|onglets|projet|interrompre|equipe-locale|equipe-dev|equipe-fichier \"texte\" [fichiers…]"); exit(2) }
 let base = FileManager.default.temporaryDirectory.appendingPathComponent("equipe-essai-\(UUID().uuidString.prefix(6))")
 let ia = VraiesIA()
 do {
@@ -39,7 +39,7 @@ do {
     default:
         let m = await Moteur(ia: ia, stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
         let l = await VraiesIA.modelesOllama() ?? []
-        let e: Equipe = switch a[1] { case "equipe-locale": Equipe.locale(ollama: l)!; case "equipe-dev": .developpement(); default: .polyvalente(ollama: l) }
+        let e: Equipe = switch a[1] { case "equipe-locale": Equipe.locale(ollama: l)!; case "equipe-dev": .developpement(); case "equipe-fichier": try JSONDecoder().decode([Equipe].self, from: Data(contentsOf: URL(fileURLWithPath: ProcessInfo.processInfo.environment["EQUIPES"] ?? "")))[0]; default: .polyvalente(ollama: l) }
         await MainActor.run { m.equipes = [e] }
         print("équipe :", e.membres.map { "\($0.nom) = \($0.ia.rawValue) \($0.modele)" })
         let id = try await m.creer("Essai")

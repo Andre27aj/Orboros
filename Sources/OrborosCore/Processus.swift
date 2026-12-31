@@ -44,7 +44,14 @@ final class Processus: @unchecked Sendable {
     }
 
     private func executer(_ nom: String, _ chemin: String, _ args: [String], _ entree: String, _ dossier: String, _ delai: Double) async throws -> (code: Int32, sortie: Data, erreurs: String) {
-        let e = Pipe(), s = Pipe(), err = Pipe()
+        // La sortie va dans des fichiers : un tuyau resterait ouvert tant qu'un sous-programme oublié le tient.
+        let f = FileManager.default, d = f.temporaryDirectory.appendingPathComponent("orboros-sortie-\(UUID().uuidString)")
+        try f.createDirectory(at: d, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? f.removeItem(at: d) }
+        let fo = d.appendingPathComponent("o"), fe = d.appendingPathComponent("e")
+        for u in [fo, fe] { f.createFile(atPath: u.path, contents: nil) }
+        let e = Pipe(), s = try FileHandle(forWritingTo: fo), err = try FileHandle(forWritingTo: fe)
+        defer { try? s.close(); try? err.close() }
         p.executableURL = URL(fileURLWithPath: chemin)
         p.arguments = args
         p.environment = Outils.environnement
@@ -52,33 +59,25 @@ final class Processus: @unchecked Sendable {
         p.standardInput = e; p.standardOutput = s; p.standardError = err
         // Écrire à un programme déjà fermé ne doit pas tuer l'app.
         _ = fcntl(e.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        try verrou.withLock {
-            if annule { throw CancellationError() }
-            try p.run()
-        }
         let minuterie = DispatchWorkItem { [weak self] in self?.stop(annulation: false) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + delai, execute: minuterie)
-        DispatchQueue.global().async {
-            try? e.fileHandleForWriting.write(contentsOf: Data(entree.utf8))
-            try? e.fileHandleForWriting.close()
-        }
-        async let sortie = Self.lire(s)
-        async let erreurs = Self.lire(err)
-        let (o, x) = await (sortie, erreurs)
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async { self.p.waitUntilExit(); c.resume() }
+        // terminationHandler, posé avant le départ : waitUntilExit rate parfois la fin d'un programme et attend pour toujours.
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            p.terminationHandler = { _ in c.resume() }
+            do {
+                try verrou.withLock { if annule { throw CancellationError() }; try p.run() }
+            } catch { p.terminationHandler = nil; c.resume(throwing: error); return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + delai, execute: minuterie)
+            DispatchQueue.global().async {
+                try? e.fileHandleForWriting.write(contentsOf: Data(entree.utf8))
+                try? e.fileHandleForWriting.close()
+            }
         }
         minuterie.cancel()
         let (a, t) = verrou.withLock { (annule, tropLong) }
         if a { throw CancellationError() }
         if t { throw Erreur.delai(nom.capitalized) }
+        let o = (try? Data(contentsOf: fo)) ?? Data(), x = (try? Data(contentsOf: fe)) ?? Data()
         return (p.terminationStatus, o, String(decoding: x, as: UTF8.self))
-    }
-
-    private static func lire(_ t: Pipe) async -> Data {
-        await withCheckedContinuation { c in
-            DispatchQueue.global().async { c.resume(returning: (try? t.fileHandleForReading.readToEnd()) ?? Data()) }
-        }
     }
 }
 

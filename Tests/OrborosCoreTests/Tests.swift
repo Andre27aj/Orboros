@@ -460,3 +460,17 @@ final class DetectionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: cible))
     }
 }
+
+final class ProcessusTests: XCTestCase {
+    /// Un programme terminé très vite, ou qui laisse un enfant derrière lui, ne doit jamais bloquer l'équipe.
+    func testNeResteJamaisBloque() async throws {
+        try await withThrowingTaskGroup(of: String.self) { g in
+            for i in 0..<300 { g.addTask { String(decoding: try await Processus.lancer("sh", ["-c", "cat; echo \(i)"], entree: "x", dossier: "/", delai: 20).sortie, as: UTF8.self) } }
+            var n = 0; for try await r in g { XCTAssertTrue(r.hasPrefix("x")); n += 1 }; XCTAssertEqual(n, 300)
+        }
+        let t = Date(), r = try await Processus.lancer("sh", ["-c", "echo ok; sleep 6 &"], entree: "", dossier: "/", delai: 20)
+        XCTAssertEqual(String(decoding: r.sortie, as: UTF8.self), "ok\n"); XCTAssertLessThan(Date().timeIntervalSince(t), 3)
+        do { _ = try await Processus.lancer("sh", ["-c", "sleep 30"], entree: "", dossier: "/", delai: 0.5); XCTFail() } catch { XCTAssertTrue(error is Erreur) }
+        let gros = try await Processus.lancer("sh", ["-c", "head -c 3000000 /dev/zero; echo e >&2"], entree: "", dossier: "/", delai: 20); XCTAssertEqual(gros.sortie.count, 3_000_000); XCTAssertEqual(gros.erreurs, "e\n")
+    }
+}
