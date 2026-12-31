@@ -1,5 +1,7 @@
 <p align="center"><img src="design/logo.png" width="128" alt="Logo d'Orboros : un serpent de métal qui se mord la queue, aux segments lumineux des quatre couleurs"></p>
 
+<p align="center"><sub><b>Français</b> · <a href="README.en.md">English</a></sub></p>
+
 # Orboros
 
 Une app Mac pour composer ta propre équipe d'IA et lui déléguer un projet. Tu envoies un message dans un salon : elles en discutent, se partagent les tâches, relisent le travail des autres et te livrent le résultat.
@@ -37,33 +39,47 @@ Ensuite, Orboros se met à jour toute seule : elle regarde toutes les heures s'i
 
 Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ça lui sert à fermer les pages Gemini qu'elle a ouvertes ; celles ouvertes avant la demande restent.
 
-## Bon à savoir
+## Ce que tu peux faire
+
+### L'équipe
 
 - **IA déjà installées :** l'app repère Claude Code, Antigravity (`agy`), Codex et tes modèles Ollama, et propose de les ajouter à l'équipe. Antigravity sait aussi créer des images, sans passer par Chrome. Antigravity et Codex n'ont accès ni à tes fichiers personnels ni au reste du Mac.
 - **Rôles sur mesure :** décris en une phrase la personne qu'il te faut, l'app écrit son rôle et choisit son IA. Garde-le dans **Mes rôles** pour tes autres équipes.
 - **Recrutement :** s'il manque une spécialité, le chef propose une recrue. Tu choisis son IA, puis tu acceptes ou refuses.
 - **Modèles locaux :** l'app propose des modèles Ollama adaptés à ton Mac et les installe quand tu cliques, taille annoncée avant.
-- **Connexions :** un membre peut consulter GitHub, Google Drive, Notion ou Google Agenda, sans rien pouvoir modifier. GitHub utilise ton compte `gh` ; les autres, les connecteurs de ton compte Claude, donc seulement avec un membre Claude.
-- **Envois avec ton accord :** un membre peut proposer une issue, un commentaire ou des fichiers sur GitHub (toujours sur une branche à part, avec une pull request), ou copier des fichiers dans Google Drive (avec l'app Google Drive pour Mac). Tu vois l'envoi exact et rien ne part sans ton clic. À activer dans la fiche du membre.
 - **Une seule IA :** écris `@Gemini` ou `@Claude` pour ne parler qu'à elle.
-- **Fond transparent :** demande-le dans ton message, ou clique sur **Fond transparent** sous une image. Le découpage se fait sur ton Mac, sans token, et l'original est gardé. Un trou au milieu de l'objet (une anse, un anneau) garde la couleur du fond. **Vider les trous** rend aussi transparent l'intérieur d'un anneau ou d'une anse.
+- **Mémoire :** tes goûts et tes règles valent dans tous les salons. Tu peux les relire, les corriger et les effacer.
+
+### Le travail
+
 - **Projet existant :** à la création d'un salon, choisis **Projet existant…**. L'équipe travaille sur une copie du dossier, tu relis chaque différence, puis tu appliques ce que tu gardes. Les anciens fichiers sont sauvegardés et la dernière application s'annule en un clic. Les fichiers cachés, les clés reconnues à leur nom et les paquets installés ne sont pas copiés ; le reste peut être lu par les IA de l'équipe. L'équipe ne peut pas supprimer de fichier. Une suppression n'est jamais cochée d'avance, demande une confirmation et passe par la corbeille.
-- **Séries d'images :** « 10 icônes, même style ». L'équipe dessine d'abord un modèle ; une fois validé, il sert de référence aux autres (20 images au maximum), puis une planche les compare.
-- **Reprise :** après une fermeture, un arrêt ou une limite atteinte, **Reprendre** repart de ce qui n'était pas fini. Le Mac ne se met pas en veille tout seul pendant un travail.
-- **Petites demandes :** une image ou un texte court se fait sans débat ni bilan. Ça se désactive dans les Réglages.
+- **Tes fichiers :** joins-les avec le trombone ou glisse-les dans la conversation (PDF, Word, texte, code, CSV, images ; 20 par message, 50 Mo chacun). Ils sont copiés dans `recus/` et envoyés aux IA de l'équipe, donc aussi aux services en ligne si tu en utilises.
 - **Aperçu :** clique sur un fichier produit pour voir la page, le code ou le document dans l'app.
 - **Tests :** l'app peut lancer le code produit, avec ton accord, sur une copie isolée : sans internet et sans accès à tes autres fichiers. L'équipe corrige si ça échoue.
-- **Mémoire :** tes goûts et tes règles valent dans tous les salons. Tu peux les relire, les corriger et les effacer.
+- **Reprise :** après une fermeture, un arrêt ou une limite atteinte, **Reprendre** repart de ce qui n'était pas fini. Le Mac ne se met pas en veille tout seul pendant un travail.
+- **Petites demandes :** une image ou un texte court se fait sans débat ni bilan. Ça se désactive dans les Réglages.
 - **Notifications :** quand l'équipe a fini, te répond ou attend ton accord.
+
+### Les images
+
+- **Séries d'images :** « 10 icônes, même style ». L'équipe dessine d'abord un modèle ; une fois validé, il sert de référence aux autres (20 images au maximum), puis une planche les compare.
+- **Fond transparent :** demande-le dans ton message, ou clique sur **Fond transparent** sous une image. Le découpage se fait sur ton Mac, sans token, et l'original est gardé. Un trou au milieu de l'objet (une anse, un anneau) garde la couleur du fond. **Vider les trous** rend aussi transparent l'intérieur d'un anneau ou d'une anse.
+
+### Ce que tu contrôles
+
 - **Tu gardes la main :** pause, bouton **Interrompre**, validation des images, nombre d'appels limité par demande.
-- **Tes fichiers :** joins-les avec le trombone ou glisse-les dans la conversation (PDF, Word, texte, code, CSV, images ; 20 par message, 50 Mo chacun). Ils sont copiés dans `recus/` et envoyés aux IA de l'équipe, donc aussi aux services en ligne si tu en utilises.
+- **Connexions :** un membre peut consulter GitHub, Google Drive, Notion ou Google Agenda, sans rien pouvoir modifier. GitHub utilise ton compte `gh` ; les autres, les connecteurs de ton compte Claude, donc seulement avec un membre Claude.
+- **Envois avec ton accord :** un membre peut proposer une issue, un commentaire ou des fichiers sur GitHub (toujours sur une branche à part, avec une pull request), ou copier des fichiers dans Google Drive (avec l'app Google Drive pour Mac). Tu vois l'envoi exact et rien ne part sans ton clic. À activer dans la fiche du membre.
 - **Dossier du projet :** l'équipe écrit seulement dans le dossier du projet, ou dans sa copie, et ne lance aucun code hors des tests que tu acceptes.
 - **Clés :** elles sont dans le trousseau de ton Mac, et ne partent qu'en https.
+
+![Le tableau de bord : un vu-mètre par membre et les tokens par jour](design/capture-dashboard.png)
+
+## À savoir avant de commencer
+
 - **Coût :** les services en ligne facturent chaque appel. Conduire Chrome passe par Claude et consomme beaucoup de tokens (150 000 à 440 000 par échange pendant les essais, surtout du cache).
 - **Conditions de Google :** vérifie que cet usage automatisé de Gemini les respecte.
 - **Pas encore essayé en vrai :** la 3D dans Roblox Studio, les services en ligne avec une clé, et Gemini en ligne de commande.
-
-![Le tableau de bord : un vu-mètre par membre et les tokens par jour](design/capture-dashboard.png)
 
 ## Pour développer
 
