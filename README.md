@@ -36,7 +36,8 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 ## Bon à savoir
 
 - **Tu gardes la main :** pause, arrêt, validation des images, nombre d'appels limité par demande.
-- **Fichiers :** l'équipe écrit seulement dans le dossier du projet et n'exécute aucun code.
+- **Tes fichiers :** joins-les avec le trombone ou glisse-les dans la conversation (PDF, Word, texte, code, CSV, images ; 20 par message, 50 Mo chacun). Ils sont copiés dans `recus/` et envoyés aux IA de l'équipe, donc aussi aux services en ligne si tu en utilises.
+- **Dossier du projet :** l'équipe écrit seulement dans le dossier du projet et n'exécute aucun code.
 - **Clés :** elles sont dans le trousseau de ton Mac, et ne partent qu'en https.
 - **Coût :** les services en ligne facturent chaque appel. Conduire Chrome passe par Claude et consomme beaucoup de tokens (150 000 à 440 000 par échange pendant les essais, surtout du cache).
 - **Conditions de Google :** vérifie que cet usage automatisé de Gemini les respecte.
@@ -48,7 +49,7 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 
 - `scripts/build.sh` construit `dist/Orboros.app` ; `scripts/build.sh public` construit le `.zip` à publier
 - `swift test --disable-swift-testing` : tests du moteur avec de fausses IA
-- `swift run essai projet|equipe-dev|equipe-locale|image|gemini|local "texte"` : essai réel, hors des vrais salons
+- `swift run essai projet|equipe-dev|equipe-locale|image|gemini|local "texte" [fichiers…]` : essai réel, hors des vrais salons
 - `Orboros --capture <données> <projets> <sortie>` : dessine les écrans en PNG
 
 Le déroulé est dans `Sources/OrborosCore/Moteur.swift`, les équipes dans `Equipes.swift`, les appels aux IA dans `Fournisseurs.swift`.

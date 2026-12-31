@@ -86,9 +86,22 @@ public final class Moteur: ObservableObject {
         if let p = projet(id) { stock.oublier(p) }
         projets.removeAll { $0.id == id }
     }
-    public func envoyer(_ texte: String, _ id: UUID) {
-        dire(id, Message(.moi, texte))
+    /// Lance une erreur, sans rien envoyer, si un fichier ne peut pas être copié.
+    public func envoyer(_ texte: String, _ id: UUID, fichiers: [URL] = []) throws {
+        guard let p = projet(id) else { return }
+        let l = try Jointes.copier(fichiers, dans: p.dossier)
+        dire(id, Message(.moi, texte, fichiers: l.isEmpty ? nil : l))
+        let muets = l.filter { !Jointes.lisible(URL(fileURLWithPath: p.dossier).appendingPathComponent($0)) }.map { "« \(($0 as NSString).lastPathComponent) »" }
+        if !muets.isEmpty { dire(id, Message(.systeme, "L'équipe risque de ne pas pouvoir lire \(muets.joined(separator: ", ")). Donne plutôt un PDF, un texte, un CSV ou une image.")) }
         demarrer(id) { [weak self] in await self?.boucle(id) }
+    }
+    /// Tous les fichiers donnés dans ce salon et toujours présents, du plus ancien au plus récent.
+    /// Gemini garde sa discussion : il ne reçoit que les nouveaux.
+    func pieces(_ id: UUID, pour m: Membre) -> [URL] {
+        guard let p = projet(id) else { return [] }
+        let deja = Set(m.ia == .gemini ? p.geminiRecus ?? [] : [])
+        return p.messages.flatMap { $0.fichiers ?? [] }.filter { !deja.contains($0) }
+            .map { URL(fileURLWithPath: p.dossier).appendingPathComponent($0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
     }
     public func pause(_ id: UUID) { if enPause.contains(id) { enPause.remove(id) } else { enPause.insert(id) } }
     public func arreter(_ id: UUID) { enPause.remove(id); courses[id]?.cancel() }
@@ -158,11 +171,17 @@ public final class Moteur: ObservableObject {
         do {
             let r = try await f()
             compter(r.usages, id, motif)
-            if let g = r.discussion { modifier(id) { $0.gemini = g } }
+            if let g = r.discussion {
+                modifier(id) { p in
+                    // Une autre discussion n'a pas vu les fichiers de la précédente.
+                    let avant = p.gemini == g ? p.geminiRecus ?? [] : []
+                    p.gemini = g; p.geminiRecus = avant + r.recus.map { "\(Jointes.dossier)/\($0.lastPathComponent)" }
+                }
+            }
             return r
         } catch {
             // Une longue discussion peut se figer : la prochaine demande repartira d'une neuve.
-            if a.ia == .gemini, !(error is CancellationError) { modifier(id) { $0.gemini = nil } }
+            if a.ia == .gemini, !(error is CancellationError) { modifier(id) { $0.gemini = nil; $0.geminiRecus = nil } }
             if let e = error as? EchecAvecUsage { compter(e.usages, id, motif) }
             if !(error is CancellationError) {
                 var u = Usage(a.carte, modele: "échec"); u.ok = false
@@ -178,9 +197,9 @@ public final class Moteur: ObservableObject {
         }
     }
 
-    private func demander<T: Decodable>(_ type: T.Type, _ a: Membre, _ id: UUID, motif: String, consigne: String = "", prompt: String, schema: String, acces: Demande.Acces = .aucun, image: URL? = nil) async throws -> T {
+    private func demander<T: Decodable>(_ type: T.Type, _ a: Membre, _ id: UUID, motif: String, consigne: String = "", prompt: String, schema: String, acces: Demande.Acces = .aucun, image: URL? = nil, avecFichiers: Bool = true) async throws -> T {
         guard let p = projet(id) else { throw CancellationError() }
-        let d = Demande(membre: a, systeme: Self.systeme(equipe(id), a) + consigne, prompt: prompt, schema: schema, acces: acces, dossier: p.dossier, image: image, discussion: p.gemini)
+        let d = Demande(membre: a, systeme: Self.systeme(equipe(id), a) + consigne, prompt: prompt, schema: schema, acces: acces, dossier: p.dossier, image: image, discussion: p.gemini, pieces: avecFichiers && image == nil ? pieces(id, pour: a) : [])
         let r = try await appel(a, id, motif: motif) { [ia] in try await ia.demander(d) }
         guard let j = r.json, let v = try? JSONDecoder().decode(T.self, from: j) else { throw Erreur.appel("\(a.nom) a rendu une réponse illisible.") }
         return v
@@ -231,7 +250,7 @@ public final class Moteur: ObservableObject {
 
     private func salon(_ id: UUID, _ n: Int = 16) -> String {
         guard let p = projet(id) else { return "" }
-        let m = p.messages.suffix(n).map { "\($0.nomAuteur) : \($0.texte.coupe($0.auteur == .moi ? 4000 : 700))" }.joined(separator: "\n")
+        let m = p.messages.suffix(n).map { "\($0.nomAuteur) : \($0.texte.coupe($0.auteur == .moi ? 4000 : 700))\($0.fichiers.map { " [fichiers donnés : \($0.joined(separator: ", "))]" } ?? "")" }.joined(separator: "\n")
         let t = p.taches.suffix(20).map { "- [\($0.etat.titre)] \($0.titre) (\($0.responsable.nom))\($0.fichier.map { " → \($0)" } ?? "")" }.joined(separator: "\n")
         return "Projet : \(p.nom)\n\(t.isEmpty ? "" : "Tableau des tâches :\n\(t)\n")Salon :\n\(m)"
     }
@@ -273,7 +292,7 @@ public final class Moteur: ObservableObject {
             genre : « fichiers » = code ou fichiers à créer ; « texte » = recherche, avis, rédaction\(images ? " ; « image » = une image par tâche ; « image3d » = image d'un objet seul destinée à devenir un modèle 3D" : ". Personne ici ne sait créer d'image : si le patron en veut une, dis-le dans message").
             Qui peut faire quoi :
             \(qui)
-            Choisis chaque responsable d'après son rôle. Donne aux petits modèles locaux seulement des tâches courtes. consigne = tout ce qu'il faut savoir, car celui qui la reçoit ne lit pas le salon. depend = numéros (à partir de 0) des tâches précédentes nécessaires. style = fiche de style visuelle courte s'il y a des images, sinon vide. Ne crée pas de tâche de relecture ni de bilan : c'est automatique.
+            Choisis chaque responsable d'après son rôle. Donne aux petits modèles locaux seulement des tâches courtes. consigne = tout ce qu'il faut savoir, car celui qui la reçoit ne lit pas le salon ; il reçoit par contre les fichiers donnés par le patron, cite-les par leur nom. depend = numéros (à partir de 0) des tâches précédentes nécessaires. style = fiche de style visuelle courte s'il y a des images, sinon vide. Ne crée pas de tâche de relecture ni de bilan : c'est automatique.
             """, schema: Self.schemaPlan(e))
         dire(id, chef.carte, plan.message)
         var lot: [Tache] = [], places: [Int: UUID] = [:]
@@ -295,14 +314,14 @@ public final class Moteur: ObservableObject {
         let faites = lot.compactMap { tache(id, $0.id) }.map { "- \($0.titre) (\($0.responsable.nom)) : \($0.etat.titre). \($0.resultat.coupe(500))\($0.fichier.map { " Fichier : \($0)" } ?? "")" }.joined(separator: "\n")
         let bilan = try await demander(Texte.self, chef, id, motif: "Bilan",
             prompt: salon(id, 4) + "\n\nRésultats réels :\n\(faites)\n\nFichiers dans le dossier : \(fichiers(id).joined(separator: ", "))\n\nLivre le résultat au patron en quelques phrases : ce qui est prêt, où, ce qui a échoué ou n'a pas été vérifié (le code n'a pas été exécuté), et ce qu'il doit valider.",
-            schema: #"{"type":"object","properties":{"message":{"type":"string"}},"required":["message"]}"#)
+            schema: #"{"type":"object","properties":{"message":{"type":"string"}},"required":["message"]}"#, avecFichiers: false)
         dire(id, chef.carte, bilan.message)
     }
 
     private func texte(_ q: String, _ m: Membre, _ id: UUID, motif: String, travail: String? = nil, acces: Demande.Acces = .aucun) async throws -> Reponse {
         guard let p = projet(id) else { throw CancellationError() }
         // Un petit modèle local lit lentement : il ne reçoit que l'essentiel.
-        let d = Demande(membre: m, systeme: Self.systeme(equipe(id), m), prompt: m.ia == .ollama ? q.coupe(12000) : q, acces: acces, dossier: p.dossier, discussion: p.gemini)
+        let d = Demande(membre: m, systeme: Self.systeme(equipe(id), m), prompt: m.ia == .ollama ? q.coupe(12000) : q, acces: acces, dossier: p.dossier, discussion: p.gemini, pieces: pieces(id, pour: m))
         let r = try await appel(m, id, motif: motif, travail: travail) { [ia] in try await ia.demander(d) }
         guard !r.texte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Erreur.appel("\(m.nom) a rendu une réponse vide.") }
         return r
@@ -312,7 +331,8 @@ public final class Moteur: ObservableObject {
     func contenus(_ id: UUID, limite: Int = 24000) -> String {
         guard let p = projet(id) else { return "" }
         var s = "", saute: [String] = []
-        for f in fichiers(id) {
+        // Les fichiers du patron sont transmis à part.
+        for f in fichiers(id) where !f.hasPrefix(Jointes.dossier + "/") {
             let u = URL(fileURLWithPath: p.dossier).appendingPathComponent(f)
             let taille = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             guard taille < 60_000, let c = try? String(contentsOf: u, encoding: .utf8), s.count + c.count < limite else { saute.append(f); continue }
@@ -415,11 +435,11 @@ public final class Moteur: ObservableObject {
     private func fabriquer(_ q: String, _ moi: Membre, _ t: Tache, _ id: UUID) async throws -> String {
         guard let p = projet(id) else { throw CancellationError() }
         if moi.ia == .claude {
-            let d = Demande(membre: moi, systeme: Self.systeme(equipe(id), moi) + "\nTu écris uniquement dans le dossier courant. Termine par 1 à 3 phrases pour le salon : ce que tu as créé et ce qui reste incertain.", prompt: q, acces: .ecriture, dossier: p.dossier)
+            let d = Demande(membre: moi, systeme: Self.systeme(equipe(id), moi) + "\nTu écris uniquement dans le dossier courant. Termine par 1 à 3 phrases pour le salon : ce que tu as créé et ce qui reste incertain.", prompt: q, acces: .ecriture, dossier: p.dossier, pieces: pieces(id, pour: moi))
             return try await appel(moi, id, motif: "Fichiers", travail: t.titre) { [ia] in try await ia.demander(d) }.texte
         }
         let d = Demande(membre: moi, systeme: Self.systeme(equipe(id), moi), prompt: q + "\n\nFichiers actuels du projet :\n\(contenus(id, limite: moi.ia == .ollama ? 10000 : 24000))\n\nDonne le contenu complet de chaque fichier à créer ou à remplacer. chemin = relatif au dossier du projet, par exemple « index.html » ou « src/app.js ». message = 1 à 3 phrases pour le salon : ce que tu as créé et ce qui reste incertain.",
-            schema: #"{"type":"object","properties":{"message":{"type":"string"},"fichiers":{"type":"array","items":{"type":"object","properties":{"chemin":{"type":"string"},"contenu":{"type":"string"}},"required":["chemin","contenu"]}}},"required":["message","fichiers"]}"#, dossier: p.dossier, discussion: p.gemini)
+            schema: #"{"type":"object","properties":{"message":{"type":"string"},"fichiers":{"type":"array","items":{"type":"object","properties":{"chemin":{"type":"string"},"contenu":{"type":"string"}},"required":["chemin","contenu"]}}},"required":["message","fichiers"]}"#, dossier: p.dossier, discussion: p.gemini, pieces: pieces(id, pour: moi))
         let r = try await appel(moi, id, motif: "Fichiers", travail: t.titre) { [ia] in try await ia.demander(d) }
         guard let j = r.json, let l = try? JSONDecoder().decode(Livraison.self, from: j) else { throw Erreur.appel("\(moi.nom) a rendu des fichiers illisibles.") }
         let (ok, non) = try Ecriture.ecrire(l.fichiers, dans: p.dossier)
@@ -449,14 +469,14 @@ public final class Moteur: ObservableObject {
         let depart = t.essais
         for n in 1...Self.essaisImage {
             let d = try await demander(Dessin.self, da, id, motif: "Prompt d'image", consigne: "\nTu diriges les images de l'équipe : tu écris les prompts pour Nano Banana.",
-                prompt: "Projet : \(p.nom)\nFiche de style : \(p.style.isEmpty ? "à toi de choisir" : p.style)\nImage voulue : \(t.titre)\n\(t.consigne)\n\(t.genre == .image3d ? "Elle servira à créer un modèle 3D : un seul objet entier, vue de trois quarts, fond blanc uni, lumière douce, sans ombre portée, sans texte.\n" : "")\(dernier.isEmpty ? "" : "Prompt précédent : \(dernier)\nDéfaut constaté : \(remarque)\n")prompt = un seul paragraphe précis (sujet, composition, style, couleurs, lumière, fond). message = une phrase en français pour le salon ; \(peintre.nom) lance l'image juste après, inutile de le demander.",
+                prompt: "Projet : \(p.nom)\nFiche de style : \(p.style.isEmpty ? "à toi de choisir" : p.style)\nImage voulue : \(t.titre)\n\(t.consigne)\n\(t.genre == .image3d ? "Elle servira à créer un modèle 3D : un seul objet entier, vue de trois quarts, fond blanc uni, lumière douce, sans ombre portée, sans texte.\n" : "")\(dernier.isEmpty ? "" : "Prompt précédent : \(dernier)\nDéfaut constaté : \(remarque)\n")Si le patron a donné des images de référence, Gemini les a aussi : dis dans le prompt laquelle suivre, par son nom, et ce qu'il faut en garder.\nprompt = un seul paragraphe précis (sujet, composition, style, couleurs, lumière, fond). message = une phrase en français pour le salon ; \(peintre.nom) lance l'image juste après, inutile de le demander.",
                 schema: #"{"type":"object","properties":{"message":{"type":"string"},"prompt":{"type":"string"}},"required":["message","prompt"]}"#)
             dernier = d.prompt
             dire(id, da.carte, d.message + "\n\n*Prompt :* " + d.prompt, tache: tid)
             // Première demande : Gemini doit savoir pour quel projet il dessine.
             let contexte = projet(id)?.gemini == nil ? "Contexte du projet « \(p.nom) » : \(p.messages.first { $0.auteur == .moi }?.texte.coupe(600) ?? ""). \(p.style) Image demandée : " : ""
             let vers = URL(fileURLWithPath: p.dossier).appendingPathComponent("assets/\(slug(t.titre))-\(t.id.uuidString.prefix(4))-v\(depart + n).png")
-            let r = try await appel(peintre, id, motif: "Image", travail: "Image : \(t.titre)") { [ia, g = projet(id)?.gemini] in try await ia.image(contexte + d.prompt, vers: vers, membre: peintre, discussion: g) }
+            let r = try await appel(peintre, id, motif: "Image", travail: "Image : \(t.titre)") { [ia, g = projet(id)?.gemini, j = pieces(id, pour: peintre)] in try await ia.image(contexte + d.prompt, vers: vers, membre: peintre, discussion: g, pieces: j) }
             modifierTache(id, tid) { $0.essais = depart + n; $0.fichier = r.texte; $0.resultat = "Image créée." }
             dire(id, peintre.carte, "Voilà « \(t.titre) »" + (n > 1 ? ", version \(n)." : "."), image: r.texte, tache: tid)
             if n == Self.essaisImage { dire(id, da.carte, "J'ai atteint la limite d'essais, je te laisse juger.", tache: tid); break }

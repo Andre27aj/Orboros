@@ -13,7 +13,7 @@ enum Capture {
             let s = sombre ? "sombre" : "clair"
             image(Dashboard().environmentObject(m), 980, 1150, sombre, sortie.appendingPathComponent("dashboard-\(s).png"))
             if let p = m.projets.first {
-                image(Salon(id: p.id).environmentObject(m), 1100, 900, sombre, sortie.appendingPathComponent("salon-\(s).png"))
+                image(Salon(id: p.id, joints: (p.messages.compactMap(\.fichiers).first ?? []).map { URL(fileURLWithPath: p.dossier).appendingPathComponent($0) }).environmentObject(m), 1100, 900, sombre, sortie.appendingPathComponent("salon-\(s).png"))
             }
         }
         let cat = Catalogue()

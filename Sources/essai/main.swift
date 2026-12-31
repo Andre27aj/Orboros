@@ -3,7 +3,7 @@ import Foundation
 import OrborosCore
 // Essais réels, hors de l'app et de ses vrais salons.
 let a = CommandLine.arguments
-guard a.count > 2 else { print("essai gemini|local|image|onglets|projet|equipe-locale|equipe-dev \"texte\""); exit(2) }
+guard a.count > 2 else { print("essai gemini|local|image|onglets|projet|equipe-locale|equipe-dev \"texte\" [fichiers…]"); exit(2) }
 let base = FileManager.default.temporaryDirectory.appendingPathComponent("equipe-essai-\(UUID().uuidString.prefix(6))")
 let ia = VraiesIA()
 do {
@@ -12,7 +12,7 @@ do {
         let e = Equipe.polyvalente(ollama: await VraiesIA.modelesOllama() ?? [])
         let m = e.membres.first { $0.ia == (a[1] == "local" ? .ollama : .gemini) }!
         print(m.nom, m.modele)
-        let r = try await ia.demander(Demande(membre: m, systeme: "Tu es \(m.nom).", prompt: a[2], schema: #"{"type":"object","properties":{"ok":{"type":"boolean"},"message":{"type":"string"}},"required":["ok","message"]}"#, dossier: "/"))
+        let r = try await ia.demander(Demande(membre: m, systeme: "Tu es \(m.nom).", prompt: a[2], schema: #"{"type":"object","properties":{"ok":{"type":"boolean"},"message":{"type":"string"}},"required":["ok","message"]}"#, dossier: "/", pieces: a.dropFirst(3).map { URL(fileURLWithPath: $0) }))
         print(String(decoding: r.json ?? Data(), as: UTF8.self)); r.usages.forEach { print($0.qui.nom, $0.modele, $0.total, $0.vitesse ?? 0) }
     case "onglets":
         // Ouvre une page Gemini en arrière-plan, puis vérifie qu'elle seule est refermée.
@@ -23,7 +23,7 @@ do {
         try await Task.sleep(for: .seconds(4))
         print("pendant :", await VraiesIA.onglets()?.count ?? -1)
         print("fermés :", await VraiesIA.fermerGemini(sauf: avant)); print("après :", await VraiesIA.onglets()?.count ?? -1)
-    case "image": let r = try await ia.image(a[2], vers: base.appendingPathComponent("image.png"), membre: Equipe.polyvalente().membres[2], discussion: nil); print(r.texte); r.usages.forEach { print($0.qui.nom, $0.modele, $0.total, $0.duree) }
+    case "image": let r = try await ia.image(a[2], vers: base.appendingPathComponent("image.png"), membre: Equipe.polyvalente().membres[2], discussion: nil, pieces: a.dropFirst(3).map { URL(fileURLWithPath: $0) }); print(r.texte); r.usages.forEach { print($0.qui.nom, $0.modele, $0.total, $0.duree) }
     default:
         let m = await Moteur(ia: ia, stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
         let l = await VraiesIA.modelesOllama() ?? []
@@ -31,7 +31,7 @@ do {
         await MainActor.run { m.equipes = [e] }
         print("équipe :", e.membres.map { "\($0.nom) = \($0.ia.rawValue) \($0.modele)" })
         let id = try await m.creer("Essai")
-        await m.envoyer(a[2], id); await m.attendreFin(id)
+        try await m.envoyer(a[2], id, fichiers: a.dropFirst(3).map { URL(fileURLWithPath: $0) }); await m.attendreFin(id)
         let p = await m.projet(id)!
         for x in p.messages { print("[\(x.nomAuteur)] \(x.texte.coupe(500))\n") }
         for t in p.taches { print(t.etat.rawValue, t.responsable.nom, t.genre.rawValue, t.titre, t.fichier ?? "") }

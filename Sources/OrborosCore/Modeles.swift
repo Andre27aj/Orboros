@@ -45,8 +45,10 @@ public struct Message: Codable, Identifiable, Equatable, Sendable {
     public var texte: String
     public var image: String?
     public var tache: UUID?
-    public init(_ auteur: Auteur, _ texte: String, image: String? = nil, tache: UUID? = nil) {
-        self.auteur = auteur; self.texte = texte; self.image = image; self.tache = tache
+    /// Fichiers donnés par le patron, relatifs au dossier du projet.
+    public var fichiers: [String]?
+    public init(_ auteur: Auteur, _ texte: String, image: String? = nil, tache: UUID? = nil, fichiers: [String]? = nil) {
+        self.auteur = auteur; self.texte = texte; self.image = image; self.tache = tache; self.fichiers = fichiers
     }
     public var nomAuteur: String {
         switch auteur { case .moi: "Patron"; case .systeme: "Info"; case .agent(let a): a.nom }
@@ -61,6 +63,8 @@ public struct Projet: Codable, Identifiable, Equatable, Sendable {
     public var style = ""
     /// Adresse de la discussion Gemini du projet : une seule, réutilisée à chaque demande.
     public var gemini: String?
+    /// Fichiers déjà envoyés dans cette discussion : inutile de les renvoyer.
+    public var geminiRecus: [String]?
     public var messages: [Message] = []
     public var taches: [Tache] = []
     /// Son équipe. Si elle a été supprimée, la première de la liste prend le relais.

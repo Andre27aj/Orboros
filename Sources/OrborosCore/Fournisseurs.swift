@@ -5,6 +5,8 @@ public struct Reponse: Sendable {
     public var json: Data?
     public var usages: [Usage]
     public var discussion: String?
+    /// Fichiers envoyés dans la discussion Gemini.
+    public var recus: [URL] = []
     public init(texte: String, json: Data? = nil, usages: [Usage] = []) { self.texte = texte; self.json = json; self.usages = usages }
 }
 
@@ -21,15 +23,17 @@ public struct Demande: Sendable {
     public var image: URL?
     /// Discussion Gemini du projet.
     public var discussion: String?
-    public init(membre: Membre, systeme: String, prompt: String, schema: String? = nil, acces: Acces = .aucun, dossier: String, image: URL? = nil, discussion: String? = nil) {
-        self.membre = membre; self.systeme = systeme; self.prompt = prompt; self.schema = schema; self.acces = acces; self.dossier = dossier; self.image = image; self.discussion = discussion
+    /// Fichiers donnés par le patron. Chaque IA les reçoit à sa façon.
+    public var pieces: [URL] = []
+    public init(membre: Membre, systeme: String, prompt: String, schema: String? = nil, acces: Acces = .aucun, dossier: String, image: URL? = nil, discussion: String? = nil, pieces: [URL] = []) {
+        self.membre = membre; self.systeme = systeme; self.prompt = prompt; self.schema = schema; self.acces = acces; self.dossier = dossier; self.image = image; self.discussion = discussion; self.pieces = pieces
     }
 }
 
 /// Ce que le moteur sait demander aux IA. Remplacé par une fausse équipe dans les tests.
 public protocol Fournisseur: Sendable {
     func demander(_ d: Demande) async throws -> Reponse
-    func image(_ prompt: String, vers: URL, membre: Membre, discussion: String?) async throws -> Reponse
+    func image(_ prompt: String, vers: URL, membre: Membre, discussion: String?, pieces: [URL]) async throws -> Reponse
     func maillage(image: URL, nom: String, membre: Membre) async throws -> Reponse
 }
 
@@ -49,8 +53,9 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
         var r = try await texte(q, schema: s)
         if let j = Self.extraireJSON(r.texte) { r.json = j; return r }
         q.prompt += "\n\nTa réponse précédente n'était pas un JSON valide. Recommence : seulement l'objet JSON."
+        if d.membre.ia == .gemini, let g = r.discussion { q.discussion = g; q.pieces = [] }
         var r2 = try await texte(q, schema: s)
-        r2.usages = r.usages + r2.usages
+        r2.usages = r.usages + r2.usages; r2.recus += r.recus
         guard let j = Self.extraireJSON(r2.texte) else { throw EchecAvecUsage(erreur: .appel("\(d.membre.nom) n'a pas su répondre dans le format demandé. Un modèle plus costaud aiderait."), usages: r2.usages) }
         r2.json = j
         return r2
@@ -61,10 +66,10 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
         case .claude: return try await claude(d)
         case .gemini:
             guard d.image == nil else { throw Erreur.appel("Gemini ne peut pas recevoir d'image par ce chemin.") }
-            return try await geminiChrome(d.systeme + "\n\n" + d.prompt, d.membre.carte, d.discussion)
+            return try await geminiChrome(d.systeme + "\n\n" + d.prompt, d.membre.carte, d.discussion, d.pieces)
         case .geminiCLI:
             guard d.image == nil else { throw Erreur.appel("Gemini ne peut pas recevoir d'image par ce chemin.") }
-            return try await geminiCLI(d.systeme + "\n\n" + d.prompt, d.membre.carte)
+            return try await geminiCLI(d.systeme + "\n\n" + Jointes.recopie(d.pieces, limite: 40000, images: false) + d.prompt, d.membre.carte)
         case .ollama: return try await ollama(d, schema: schema)
         case .service: return try await service(d)
         }
@@ -82,12 +87,12 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
     private func claude(_ d: Demande) async throws -> Reponse {
         var args = ["--restricted", d.acces == .ecriture ? "--append-system-prompt" : "--system-prompt", d.systeme]
         switch d.acces {
-        case .aucun: args += ["--tools", d.image == nil ? "" : "Read"]
+        case .aucun: args += ["--tools", d.image == nil && d.pieces.isEmpty ? "" : "Read"]
         case .lecture: args += ["--tools", "Read,Glob,Grep"]
         case .ecriture: args += ["--tools", "Read,Write,Edit,Glob,Grep", "--permission-mode", "acceptEdits"]
         }
         if let s = d.schema { args += ["--json-schema", s] }
-        let prompt = d.image.map { "Ouvre d'abord l'image \($0.path) avec Read.\n" + d.prompt } ?? d.prompt
+        let prompt = d.image.map { "Ouvre d'abord l'image \($0.path) avec Read.\n" + d.prompt } ?? Jointes.pourClaude(d.pieces) + d.prompt
         return try await lancerClaude(args, prompt: prompt, modele: d.membre.modele.isEmpty ? "sonnet" : d.membre.modele, dossier: d.dossier, carte: d.membre.carte, delai: d.acces == .ecriture ? 1200 : 240)
     }
 
@@ -242,11 +247,11 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
         }.value
     }
 
-    private func piloter(_ consigne: String, prompt: String, discussion: String?) async throws -> (json: [String: Any], usages: [Usage]) {
+    private func piloter(_ consigne: String, prompt: String, discussion: String?, pieces: [URL]) async throws -> (json: [String: Any], usages: [Usage]) {
         try await Self.preparerChrome()
         let avant = await Self.onglets()
         do {
-            let r = try await envoyerAuPilote(consigne, prompt: prompt, discussion: discussion)
+            let r = try await envoyerAuPilote(consigne, prompt: prompt, discussion: discussion, pieces: pieces)
             await Self.fermerGemini(sauf: avant)
             return r
         } catch {
@@ -255,36 +260,55 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
         }
     }
 
-    private func envoyerAuPilote(_ consigne: String, prompt: String, discussion: String?) async throws -> (json: [String: Any], usages: [Usage]) {
+    /// L'extension Chrome refuse plus de 10 Mo par envoi : le reste est recopié en texte.
+    static func partager(_ l: [URL]) -> (envoyes: [URL], lourds: [URL]) {
+        var place = 9_500_000, a: [URL] = [], b: [URL] = []
+        for u in l {
+            let t = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? .max
+            if t <= place { place -= t; a.append(u) } else { b.append(u) }
+        }
+        return (a, b)
+    }
+
+    private func envoyerAuPilote(_ consigne: String, prompt: String, discussion: String?, pieces: [URL]) async throws -> (json: [String: Any], usages: [Usage]) {
         let adresse = Self.discussionValide(discussion).map { "Ouvre la discussion existante \($0) et continue dedans, tout en bas." } ?? "Ouvre https://gemini.google.com/app pour une discussion neuve."
+        let (envoyes, lourds) = Self.partager(pieces)
+        // Le pilote n'a accès qu'au dossier des fichiers donnés, et seulement s'il y en a à envoyer.
+        let joindre = envoyes.isEmpty ? "" : " Avant d'écrire la demande, joins ces fichiers en un seul appel à file_upload : \(envoyes.map { "« \($0.resolvingSymlinksInPath().path) »" }.joined(separator: ", ")). Ne clique sur aucun bouton d'import : trouve avec find le champ de fichier caché (input type=file) et donne sa ref à file_upload. Attends que toutes les vignettes soient chargées. Si un fichier ne passe pas, arrête-toi avec ok=false."
+        // Sans l'outil Read et sa règle, Claude Code refuse l'envoi.
+        let dossiers = Set(envoyes.map { $0.deletingLastPathComponent().resolvingSymlinksInPath().path }).sorted()
+        let acces = dossiers.isEmpty ? ["--tools", ""] : ["--tools", "Read"] + dossiers.flatMap { ["--add-dir", $0] }
+        let outils = [Self.outilsChrome + (dossiers.isEmpty ? "" : ",mcp__claude-in-chrome__file_upload")] + dossiers.map { "Read(/\($0)/**)" }
+        let prompt = Jointes.recopie(lourds, limite: 8000, images: false) + prompt
         let plat = prompt.split(whereSeparator: \.isNewline).joined(separator: " ").replacingOccurrences(of: "</demande>", with: "")
-        let r = try await lancerClaude(["--chrome", "--tools", "", "--allowedTools", Self.outilsChrome, "--permission-mode", "dontAsk", "--append-system-prompt", Self.pilote, "--json-schema", Self.schemaPilote],
-                                       prompt: adresse + " " + consigne + "\n<demande>\(plat)</demande>", modele: "haiku", dossier: NSTemporaryDirectory(), carte: .pilote, delai: 420)
+        let r = try await lancerClaude(["--chrome"] + acces + ["--allowedTools"] + outils + [ "--permission-mode", "dontAsk", "--append-system-prompt", Self.pilote, "--json-schema", Self.schemaPilote],
+                                       prompt: adresse + joindre + " " + consigne + "\n<demande>\(plat)</demande>", modele: "haiku", dossier: dossiers.first ?? NSTemporaryDirectory(), carte: .pilote, delai: 420)
         guard let d = r.json, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { throw Erreur.appel("Gemini (Chrome) : " + r.texte.coupe(300)) }
         let usages = r.usages.map { u in var u = u; u.motif = "Pilotage de Chrome"; return u }
         guard j["ok"] as? Bool == true else { throw EchecAvecUsage(erreur: .appel("Gemini (Chrome) : " + (j["message"] as? String ?? "échec").coupe(300)), usages: usages) }
         return (j, usages)
     }
 
-    private func geminiChrome(_ prompt: String, _ carte: Carte, _ discussion: String?) async throws -> Reponse {
+    private func geminiChrome(_ prompt: String, _ carte: Carte, _ discussion: String?, _ pieces: [URL]) async throws -> Reponse {
         try await chrome.seul {
             let debut = Date()
-            let (j, usages) = try await self.piloter("Envoie cette demande à Gemini, attends la fin de sa réponse, puis mets dans « message » le texte de sa réponse et rien d'autre : mot pour mot, complet, sans phrase d'introduction ni commentaire de ta part. Si ça échoue, message = la raison.", prompt: prompt, discussion: discussion)
+            let (j, usages) = try await self.piloter("Envoie cette demande à Gemini, attends la fin de sa réponse, puis mets dans « message » le texte de sa réponse et rien d'autre : mot pour mot, complet, sans phrase d'introduction ni commentaire de ta part. Si ça échoue, message = la raison.", prompt: prompt, discussion: discussion, pieces: pieces)
             let texte = j["message"] as? String ?? ""
             var u = Usage(carte, modele: "gemini (site)")
             u.entree = prompt.count / 4; u.sortie = texte.count / 4; u.estime = true
             u.duree = Date().timeIntervalSince(debut)
             var r = Reponse(texte: texte, usages: usages + [u])
+            r.recus = pieces
             r.discussion = Self.discussionValide(j["url"] as? String)
             return r
         }
     }
 
-    public func image(_ prompt: String, vers: URL, membre: Membre, discussion: String?) async throws -> Reponse {
+    public func image(_ prompt: String, vers: URL, membre: Membre, discussion: String?, pieces: [URL]) async throws -> Reponse {
         try await chrome.seul {
             let debut = Date()
             let (j, usages) = try await self.piloter("Demande cette image à Gemini, attends qu'elle soit finie, puis clique sur son bouton de téléchargement en taille réelle et attends quelques secondes. Ne télécharge qu'une image, une seule fois.",
-                prompt: "Génère une image : " + prompt, discussion: discussion)
+                prompt: "Génère une image : " + prompt, discussion: discussion, pieces: pieces)
             var u = Usage(membre.carte, modele: "Nano Banana (site)")
             u.image = true; u.duree = Date().timeIntervalSince(debut)
             guard let f = await Self.attendreImage(depuis: debut) else {
@@ -296,6 +320,7 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
             try? FileManager.default.removeItem(at: final)
             try FileManager.default.moveItem(at: f, to: final)
             var r = Reponse(texte: final.path, usages: usages + [u])
+            r.recus = pieces
             r.discussion = Self.discussionValide(j["url"] as? String)
             return r
         }
@@ -324,8 +349,11 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
         try await local.seul {
             var q = URLRequest(url: Self.ollamaURL.appendingPathComponent("api/chat"), timeoutInterval: 900)
             q.httpMethod = "POST"
-            var moi: [String: Any] = ["role": "user", "content": d.prompt]
-            if let i = d.image { moi["images"] = [try Data(contentsOf: i).base64EncodedString()] }
+            var images = try d.image.map { [try Data(contentsOf: $0)] } ?? []
+            let vues = d.pieces.filter(Jointes.estImage), voit = vues.isEmpty ? false : await Self.voit(d.membre.modele)
+            if voit { images += vues.suffix(Self.imagesMax).compactMap { Jointes.jpeg($0) } }
+            var moi: [String: Any] = ["role": "user", "content": Jointes.recopie(d.pieces, limite: 12000, images: voit) + d.prompt]
+            if !images.isEmpty { moi["images"] = images.map { $0.base64EncodedString() } }
             var corps: [String: Any] = ["model": d.membre.modele, "stream": false,
                                         // Sans ça, certains modèles réfléchissent plusieurs minutes avant une phrase.
                                         "think": false, "options": ["num_ctx": 32768, "num_predict": 8192, "temperature": 0.3],
@@ -338,6 +366,15 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
             catch let e as URLError where e.code == .cancelled { throw CancellationError() }
             return try Self.lireOllama(r, membre: d.membre)
         }
+    }
+
+    private static let imagesMax = 4
+    /// Ce modèle sait-il regarder une image ?
+    private static func voit(_ modele: String) async -> Bool {
+        var q = URLRequest(url: ollamaURL.appendingPathComponent("api/show"), timeoutInterval: 5)
+        q.httpMethod = "POST"; q.httpBody = try? JSONSerialization.data(withJSONObject: ["model": modele])
+        guard let d = try? await URLSession.shared.data(for: q).0, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return false }
+        return (j["capabilities"] as? [String])?.contains("vision") == true
     }
 
     public static func lireOllama(_ d: Data, membre: Membre) throws -> Reponse {
@@ -355,11 +392,9 @@ public final class VraiesIA: Fournisseur, @unchecked Sendable {
 
     private func service(_ d: Demande) async throws -> Reponse {
         guard let s = services().first(where: { $0.id == d.membre.service }) else { throw Erreur.appel("\(d.membre.nom) n'a pas de service : choisis-en un dans Équipes.") }
-        var contenu: Any = d.prompt
-        if let i = d.image {
-            let type = i.pathExtension.lowercased() == "png" ? "png" : "jpeg"
-            contenu = [["type": "text", "text": d.prompt], ["type": "image_url", "image_url": ["url": "data:image/\(type);base64," + (try Data(contentsOf: i).base64EncodedString())]]]
-        }
+        let images = ([d.image].compactMap { $0 } + d.pieces.filter(Jointes.estImage).suffix(Self.imagesMax)).compactMap { Jointes.jpeg($0) }
+        let texte = Jointes.recopie(d.pieces, limite: 40000, images: true) + d.prompt
+        let contenu: Any = images.isEmpty ? texte : [["type": "text", "text": texte]] + images.map { ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + $0.base64EncodedString()]] as [String: Any] }
         let debut = Date()
         let j = try await Self.appeler(s, "chat/completions", corps: ["model": d.membre.modele, "messages": [["role": "system", "content": d.systeme], ["role": "user", "content": contenu]]])
         return try Self.lireService(j, membre: d.membre, duree: Date().timeIntervalSince(debut))

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import OrborosCore
 
@@ -8,6 +9,7 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
     var genre = "projet"
     var avis = [#"{"ok":true,"remarque":"bien"}"#]
     var discussions: [String?] = []
+    var piecesImage: [[String]] = []
     var geminiEnPanne = false, lent = false
     func note(_ s: String) { v.withLock { journal.append(s) } }
     var fichiers = #"[{"chemin":"src/a.js","contenu":"1"},{"chemin":"../dehors.txt","contenu":"x"}]"#
@@ -21,7 +23,7 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
             if d.membre.ia == .gemini {
                 note("gemini"); if geminiEnPanne { throw Erreur.geminiDeconnecte }
                 discussions.append(d.discussion)
-                var r = Reponse(texte: "avis gemini", usages: [u]); r.discussion = "https://gemini.google.com/app/abc"; return r
+                var r = Reponse(texte: "avis gemini", usages: [u]); r.discussion = "https://gemini.google.com/app/abc"; r.recus = d.pieces; return r
             }
             note(d.acces == .ecriture ? "ecrit:\(d.membre.nom)" : d.membre.nom); return Reponse(texte: "fait", usages: [u])
         }
@@ -32,8 +34,8 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
         if s.contains("prompt") { note("prompt:\(d.membre.nom)"); return j(#"{"message":"go","prompt":"un tacos"}"#) }
         note("bilan"); return j(#"{"message":"livré"}"#)
     }
-    func image(_ prompt: String, vers: URL, membre: Membre, discussion: String?) async throws -> Reponse {
-        discussions.append(discussion)
+    func image(_ prompt: String, vers: URL, membre: Membre, discussion: String?, pieces: [URL]) async throws -> Reponse {
+        discussions.append(discussion); piecesImage.append(pieces.map(\.lastPathComponent))
         note("image"); var u = Usage(membre.carte, modele: "nb"); u.image = true
         return Reponse(texte: vers.path, usages: [u])
     }
@@ -50,7 +52,7 @@ final class MoteurTests: XCTestCase {
         id = try m.creer("Été à Paris")
     }
     override func tearDown() async throws { try? FileManager.default.removeItem(at: tmp) }
-    func lancer(_ t: String = "go") async { m.envoyer(t, id); await m.attendreFin(id) }
+    func lancer(_ t: String = "go") async { try! m.envoyer(t, id); await m.attendreFin(id) }
     func t(_ titre: String, _ qui: String, _ genre: String, _ dep: String = "[]") -> String { #"{"titre":"\#(titre)","consigne":"c","responsable":"\#(qui)","genre":"\#(genre)","depend":\#(dep)}"# }
     func plan(_ l: String...) { ia.plan = #"{"message":"ok","style":"pixel","taches":["# + l.joined(separator: ",") + "]}" }
 
@@ -102,17 +104,17 @@ final class MoteurTests: XCTestCase {
         XCTAssertTrue(m.projet(id)!.messages.last!.texte.contains("Plafond")); XCTAssertFalse(m.projet(id)!.taches.contains { $0.etat == .aFaire || $0.etat == .enCours })
     }
     func testArret() async {
-        ia.lent = true; m.envoyer("go", id); try? await Task.sleep(for: .milliseconds(100)); let d = Date()
+        ia.lent = true; try! m.envoyer("go", id); try? await Task.sleep(for: .milliseconds(100)); let d = Date()
         m.arreter(id); await m.attendreFin(id)
         XCTAssertLessThan(Date().timeIntervalSince(d), 2); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "Travail arrêté.")
     }
     func testMessagePendantLeTravail() async {
-        ia.genre = "discussion"; m.envoyer("un", id); m.envoyer("deux", id); await m.attendreFin(id)
+        ia.genre = "discussion"; try! m.envoyer("un", id); try! m.envoyer("deux", id); await m.attendreFin(id)
         XCTAssertGreaterThanOrEqual(ia.journal.count, 1); XCTAssertTrue(m.enMarche.isEmpty)
         if case .agent = m.projet(id)!.messages.last!.auteur {} else { XCTFail("dernier message sans réponse") }
     }
     func testPauseBloque() async {
-        ia.genre = "discussion"; m.envoyer("un", id); m.pause(id); try? await Task.sleep(for: .milliseconds(500))
+        ia.genre = "discussion"; try! m.envoyer("un", id); m.pause(id); try? await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(ia.journal, []); m.pause(id); await m.attendreFin(id); XCTAssertEqual(ia.journal, ["tri"])
     }
     func equipe(_ l: Membre...) { m.equipes = [Equipe(nom: "Test", membres: l)] }
@@ -146,6 +148,31 @@ final class MoteurTests: XCTestCase {
         let autre = Equipe.developpement(); m.equipes.append(autre); m.changerEquipe(autre.id, id)
         XCTAssertEqual(m.equipe(id).nom, "Développement"); XCTAssertEqual(Moteur(ia: ia, stock: m.stock).equipe(id).id, autre.id)
         m.equipes.removeLast(); XCTAssertEqual(m.equipe(id).nom, "Polyvalente")
+    }
+    func fichier(_ nom: String, _ c: String = "bonjour") -> URL {
+        let d = tmp.appendingPathComponent("bureau"); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        let u = d.appendingPathComponent(nom); try? Data(c.utf8).write(to: u); return u
+    }
+    func testToutLeMondeRecoitLesFichiers() async throws {
+        plan(t("A", "mistral", "texte"), t("B", "claude", "fichiers"), t("C", "gemini", "image"))
+        try m.envoyer("Lis ça", id, fichiers: [fichier("notes.txt")]); await m.attendreFin(id)
+        XCTAssertEqual(m.projet(id)!.messages[0].fichiers, ["recus/notes.txt"])
+        for d in ia.demandes where d.schema?.contains(#""required":["message"]"#) != true && d.image == nil { XCTAssertEqual(d.pieces.map(\.lastPathComponent), ["notes.txt"], d.membre.nom) }
+        XCTAssertEqual(ia.piecesImage, [[]], "Gemini l'a déjà reçu dans la même discussion")
+        XCTAssertTrue(ia.demandes[0].prompt.contains("recus/notes.txt"))
+        XCTAssertFalse(m.contenus(id).contains("notes.txt"), "pas de doublon")
+        ia.genre = "discussion"; try m.envoyer("Et ça", id, fichiers: [fichier("notes.txt", "autre")]); await m.attendreFin(id)
+        XCTAssertEqual(ia.demandes.last!.pieces.map(\.lastPathComponent), ["notes.txt", "notes-2.txt"])
+        XCTAssertEqual(m.pieces(id, pour: m.equipe(id).membres[2]).map(\.lastPathComponent), ["notes-2.txt"], "Gemini ne reçoit que le nouveau")
+    }
+    func testFichierRefuseNEnvoieRien() {
+        XCTAssertThrowsError(try m.envoyer("go", id, fichiers: [fichier("a.txt"), tmp]))
+        XCTAssertThrowsError(try m.envoyer("go", id, fichiers: [tmp.appendingPathComponent("absent.txt")]))
+        XCTAssertTrue(m.projet(id)!.messages.isEmpty); XCTAssertTrue(m.fichiers(id).isEmpty); XCTAssertTrue(m.enMarche.isEmpty)
+    }
+    func testFichierIllisibleSignale() async throws {
+        ia.genre = "discussion"; try m.envoyer("", id, fichiers: [fichier("x.zip", "PK\0\0")]); await m.attendreFin(id)
+        XCTAssertTrue(m.projet(id)!.messages[1].texte.contains("x.zip"))
     }
     func testRechargement() async {
         plan(t("A", "mistral", "texte")); await lancer()
@@ -183,6 +210,21 @@ final class LectureTests: XCTestCase {
         let c = e.copie(); XCTAssertNotEqual(c.id, e.id); XCTAssertEqual(c.chef?.nom, "Claude"); XCTAssertTrue(Set(c.membres.map(\.id)).isDisjoint(with: e.membres.map(\.id)))
         XCTAssertEqual(Equipe.polyvalente(ollama: ["qwen3.5", "ministral-3:14b"]).membres.last?.modele, "ministral-3:14b"); XCTAssertNil(Equipe.locale(ollama: []))
     }
+    func testTextesEtLimites() throws {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); defer { try? FileManager.default.removeItem(at: d) }
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        func f(_ n: String, _ c: Data) throws -> URL { let u = d.appendingPathComponent(n); try c.write(to: u); return u }
+        XCTAssertEqual(Jointes.texte(try f("excel.csv", "été;1".data(using: .windowsCP1252)!)), "été;1")
+        let a = NSAttributedString(string: "Contrat Lune")
+        let docx = try f("c.docx", try a.data(from: NSRange(location: 0, length: a.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML]))
+        XCTAssertTrue(Jointes.texte(docx)!.contains("Contrat Lune")); XCTAssertTrue(Jointes.pourClaude([docx]).contains("Contrat Lune"))
+        let long = try f("long.txt", Data(String(repeating: "a", count: 5000).utf8))
+        XCTAssertTrue(Jointes.recopie([long], limite: 1000, images: false).count < 1400)
+        XCTAssertEqual(Jointes.recopie([], limite: 1, images: false), ""); XCTAssertEqual(Jointes.pourClaude([]), "")
+        let gros = try f("gros.bin", Data(count: 9_600_000))
+        XCTAssertEqual(VraiesIA.partager([gros, long]).envoyes, [long]); XCTAssertEqual(VraiesIA.partager([gros, long]).lourds, [gros])
+    }
+    func testAncienSalonSansFichiers() throws { XCTAssertNil(try JSONDecoder().decode(Message.self, from: Data(#"{"id":"\#(UUID().uuidString)","date":0,"auteur":{"moi":{}},"texte":"x"}"#.utf8)).fichiers) }
     func testReglagesAnciens() throws { XCTAssertEqual(try JSONDecoder().decode(Reglages.self, from: Data(#"{"appelsMax":10}"#.utf8)).dossierProjets, "~/Orboros") }
     func testFermetureOnglets() {
         let s = VraiesIA.scriptOnglets(fermerSauf: ["12", "34", "5\" & (do shell script \"x\")"])

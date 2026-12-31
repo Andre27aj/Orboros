@@ -8,7 +8,12 @@ struct Salon: View {
     @State private var panneau = true
     @State private var aRefaire: Tache?
     @State private var remarque = ""
+    @State private var joints: [URL] = []
+    @State private var survol = false
+    @State private var erreur: String?
     @FocusState private var saisie: Bool
+
+    init(id: UUID, joints: [URL] = []) { self.id = id; _joints = State(initialValue: joints) }
 
     private var p: Projet { m.projet(id) ?? Projet(nom: "", dossier: "/") }
     private var marche: Bool { m.enMarche.contains(id) }
@@ -42,12 +47,33 @@ struct Salon: View {
     }
 
     private var conversation: some View {
+        fil.overlay {
+            if survol {
+                RoundedRectangle(cornerRadius: 14).fill(Console.fond.opacity(0.92))
+                    .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Teinte.bleu.couleur, style: StrokeStyle(lineWidth: 2, dash: [8, 6])) }
+                    .overlay { VStack(spacing: 12) { Image(systemName: "arrow.down.doc.fill").font(.system(size: 34)); Text("Dépose tes fichiers ici").font(.system(size: 16, weight: .semibold)) }.foregroundStyle(Teinte.bleu.couleur) }
+                    .padding(14).allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { l, _ in ajouter(l); return !l.isEmpty } isTargeted: { survol = $0 }
+        .alert("Fichiers", isPresented: .init(get: { erreur != nil }, set: { if !$0 { erreur = nil } })) { Button("OK") {} } message: { Text(erreur ?? "") }
+    }
+    private func ajouter(_ l: [URL]) {
+        for u in l where u.isFileURL && !joints.contains(u) { joints.append(u) }
+        saisie = true
+    }
+    private func choisir() {
+        let p = NSOpenPanel(); p.allowsMultipleSelection = true; p.canChooseDirectories = false; p.prompt = "Joindre"
+        if p.runModal() == .OK { ajouter(p.urls) }
+    }
+
+    private var fil: some View {
         VStack(spacing: 0) {
             ScrollViewReader { s in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         if p.messages.isEmpty { vide }
-                        ForEach(p.messages) { x in Ligne(message: x, tache: validation(x), occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }) }
+                        ForEach(p.messages) { x in Ligne(message: x, dossier: p.dossier, tache: validation(x), occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }) }
                         ForEach(m.equipe(id).membres.filter { m.activite($0.id, id).actif }) { a in EnTrain(membre: a, activite: m.activite(a.id, id), pause: pause) }
                         Color.clear.frame(height: 1).id("bas")
                     }.padding(.horizontal, 28).padding(.vertical, 26).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
@@ -56,9 +82,18 @@ struct Salon: View {
                 .onChange(of: p.messages.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
             }
             Rectangle().fill(Console.trait).frame(height: 1)
+            if !joints.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) { ForEach(joints, id: \.self) { u in Etiquette(url: u) { joints.removeAll { $0 == u } } } }.padding(.horizontal, 16).padding(.top, 12)
+                }
+            }
             HStack(alignment: .bottom, spacing: 10) {
+                Button(action: choisir) { Image(systemName: "paperclip").font(.system(size: 16, weight: .medium)).frame(width: 34, height: 38).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Joindre des fichiers, ou glisse-les dans la conversation").accessibilityLabel("Joindre des fichiers")
                 TextField(marche ? "Ajoute une remarque, l'équipe la lira après son travail en cours" : "Écris à l'équipe", text: $texte, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...8).focused($saisie).font(.system(size: 14))
+                    // Sinon le champ avale le fichier déposé et écrit son chemin.
+                    .disabled(survol)
                     .onSubmit(envoyer).padding(.horizontal, 14).padding(.vertical, 11)
                     .background(Console.creux, in: RoundedRectangle(cornerRadius: 9))
                     .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(saisie ? Teinte.bleu.couleur : Console.trait, lineWidth: saisie ? 1.5 : 1) }
@@ -73,8 +108,12 @@ struct Salon: View {
             Text("Par exemple : « Fais 5 objets 3D pour mon jeu Roblox, style cartoon très coloré ».").font(.system(size: 14)).foregroundStyle(.secondary)
         }.padding(.vertical, 40)
     }
-    private var vierge: Bool { texte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private func envoyer() { guard !vierge else { return }; m.envoyer(texte.trimmingCharacters(in: .whitespacesAndNewlines), id); texte = "" }
+    private var vierge: Bool { joints.isEmpty && texte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private func envoyer() { 
+        guard !vierge else { return }
+        do { try m.envoyer(texte.trimmingCharacters(in: .whitespacesAndNewlines), id, fichiers: joints); texte = ""; joints = [] }
+        catch { erreur = error.localizedDescription }
+    }
     /// Les boutons n'apparaissent que sous la dernière image de la tâche.
     private func validation(_ x: Message) -> Tache? {
         guard let i = x.image, let t = p.taches.first(where: { $0.id == x.tache }), t.fichier == i, t.etat == .aValider || t.etat == .finie || t.etat == .echec else { return nil }
@@ -84,6 +123,7 @@ struct Salon: View {
 
 struct Ligne: View {
     let message: Message
+    let dossier: String
     let tache: Tache?
     let occupe: Bool
     var valider: (Tache) -> Void, refaire: (Tache) -> Void, troisD: (Tache) -> Void
@@ -102,11 +142,18 @@ struct Ligne: View {
                         Text(message.date, format: .dateTime.hour().minute()).font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     let morceaux = message.texte.components(separatedBy: "\n\n*Prompt :* ")
-                    Text(Self.riche(morceaux[0])).font(.system(size: 14)).lineSpacing(4).textSelection(.enabled)
+                    if !morceaux[0].isEmpty { Text(Self.riche(morceaux[0])).font(.system(size: 14)).lineSpacing(4).textSelection(.enabled) }
                     if morceaux.count > 1 {
                         DisclosureGroup("Voir le prompt", isExpanded: $prompt) {
                             Text(morceaux[1]).font(.system(size: 12)).lineSpacing(3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                         }.font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    if let l = message.fichiers {
+                        let u = l.map { URL(fileURLWithPath: dossier).appendingPathComponent($0) }
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(u.filter(Jointes.estImage), id: \.self) { Vignette(chemin: $0.path, hauteur: 200, legende: $0.lastPathComponent) }
+                            ForEach(u.filter { !Jointes.estImage($0) }, id: \.self) { Etiquette(url: $0) }
+                        }.padding(.top, 6)
                     }
                     if let i = message.image { Vignette(chemin: i).padding(.top, 8) }
                     if let t = tache { boutons(t).padding(.top, 10) }
@@ -129,15 +176,32 @@ struct Ligne: View {
 
 struct Vignette: View {
     let chemin: String
+    var hauteur: CGFloat = 420
+    var legende = "Image créée par l'équipe"
     @State private var image: NSImage?
     var body: some View {
         Group {
             if let image {
-                Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10)).frame(maxWidth: 520, maxHeight: 420, alignment: .leading)
+                Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10)).frame(maxWidth: 520, maxHeight: hauteur, alignment: .leading)
                     .onTapGesture { NSWorkspace.shared.open(URL(fileURLWithPath: chemin)) }.help("Ouvrir l'image")
-                    .accessibilityLabel("Image créée par l'équipe")
+                    .accessibilityLabel(legende)
             } else { Label("Image introuvable", systemImage: "photo").foregroundStyle(.secondary) }
         }.onAppear { image = NSImage(contentsOfFile: chemin) }
+    }
+}
+
+/// Un fichier joint : icône, nom, et une croix tant qu'il n'est pas envoyé.
+struct Etiquette: View {
+    let url: URL
+    var retirer: (() -> Void)?
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { NSWorkspace.shared.open(url) } label: {
+                HStack(spacing: 8) { Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 20, height: 20); Text(url.lastPathComponent).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 220) }.contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Ouvrir \(url.lastPathComponent)")
+            if let retirer { Button(action: retirer) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain).help("Retirer").accessibilityLabel("Retirer \(url.lastPathComponent)") }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7).background(Console.creux, in: RoundedRectangle(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Console.trait) }.fixedSize()
     }
 }
 
