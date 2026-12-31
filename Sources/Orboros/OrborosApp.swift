@@ -30,6 +30,8 @@ struct Racine: View {
     @State private var creation = false
     @State private var nom = ""
     @State private var erreur: String?
+    @State private var source: URL?
+    @State private var copie = false
     @State private var aOublier: Projet?
     @State private var aRenommer: UUID?
     @State private var nouveauNom = ""
@@ -53,7 +55,7 @@ struct Racine: View {
                         .tag(Ecran.salon(p.id))
                         .contextMenu {
                             Button("Renommer…") { NotificationCenter.default.post(name: .renommerSalon, object: p.id) }
-                            Button("Ouvrir le dossier") { NSWorkspace.shared.open(URL(fileURLWithPath: p.dossier)) }
+                            Button("Ouvrir le dossier") { NSWorkspace.shared.open(URL(fileURLWithPath: p.source ?? p.dossier)) }
                             Button("Retirer le salon…") { aOublier = p }
                         }
                     }
@@ -82,6 +84,7 @@ struct Racine: View {
             // Gemini passe par Chrome : autant qu'il soit déjà prêt, si une équipe s'en sert.
             if m.equipes.contains(where: { $0.membres.contains { $0.ia == .gemini } }) { try? await VraiesIA.preparerChrome() }
         }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in m.reveil() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await cat.revenir() } }
         .onReceive(NotificationCenter.default.publisher(for: .ouvrirSalon)) { n in if let id = n.object as? UUID, m.projet(id) != nil { ecran = .salon(id) } }
         .onChange(of: m.enMarche.isEmpty) { if !m.enMarche.isEmpty { Notifieur.seul.demander() } }
@@ -100,12 +103,12 @@ struct Racine: View {
             Button("Renommer") { if let id = aRenommer { m.renommer(id, nouveauNom) } }
             Button("Annuler", role: .cancel) {}
         } message: { Text("Le dossier du projet garde son nom.") }
-        .sheet(isPresented: $creation, onDismiss: { nom = "" }) { nouveau }
+        .sheet(isPresented: $creation, onDismiss: { nom = ""; source = nil }) { nouveau }
         .alert("Création impossible", isPresented: .init(get: { erreur != nil }, set: { if !$0 { erreur = nil } })) { Button("OK") {} } message: { Text(erreur ?? "") }
         .alert("Retirer « \(aOublier?.nom ?? "") » ?", isPresented: .init(get: { aOublier != nil }, set: { if !$0 { aOublier = nil } })) {
             Button("Retirer", role: .destructive) { if let p = aOublier { m.oublier(p.id) } }
             Button("Annuler", role: .cancel) {}
-        } message: { Text("La discussion va à la corbeille. Le dossier du projet reste sur ton Mac.") }
+        } message: { Text(aOublier?.source == nil ? "La discussion va à la corbeille. Le dossier du projet reste sur ton Mac." : "La discussion et la copie de travail vont à la corbeille, avec les changements pas encore appliqués. Ton vrai dossier reste tel quel.") }
     }
 
     private var nouveau: some View {
@@ -113,18 +116,38 @@ struct Racine: View {
             Text("Nouveau salon").font(.system(size: 20, weight: .bold))
             Form {
                 TextField("Projet", text: $nom).onSubmit(creer)
+                LabeledContent("Dossier") {
+                    HStack {
+                        Text(source.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "Nouveau dossier").lineLimit(1).truncationMode(.middle)
+                        if source != nil { Button { source = nil } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).help("Revenir à un nouveau dossier").accessibilityLabel("Revenir à un nouveau dossier") }
+                        Button("Projet existant…", action: choisir)
+                    }
+                }
                 Picker("Équipe", selection: .init(get: { equipe ?? m.equipes.first?.id }, set: { equipe = $0 })) { ForEach(m.equipes) { Text($0.nom).tag(UUID?.some($0.id)) } }
             }
             if let e = m.equipes.first(where: { $0.id == equipe }) ?? m.equipes.first {
                 HStack(spacing: 14) { ForEach(e.membres) { x in HStack(spacing: 6) { Logo(carte: x.carte, taille: 16); Text(x.nom).font(.callout).lineLimit(1) } } }
             }
-            Text("Un salon correspond à un projet, avec son dossier dans \(m.reglages.dossierProjets).").font(.caption).foregroundStyle(.secondary)
-            HStack { Spacer(); Button("Annuler", role: .cancel) { creation = false }.keyboardShortcut(.cancelAction); Button("Créer", action: creer).keyboardShortcut(.defaultAction).disabled(nom.trimmingCharacters(in: .whitespaces).isEmpty) }
+            Text(source == nil ? "Un salon correspond à un projet, avec son dossier dans \(m.reglages.dossierProjets)." : "L'équipe travaille sur une copie. Ton dossier ne change que quand tu appliques ses changements, et tu peux annuler. Les fichiers cachés et les clés reconnues à leur nom ne sont pas copiés, mais les IA de l'équipe peuvent lire le reste.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack { if copie { ProgressView().controlSize(.small); Text("Copie du dossier").font(.callout).foregroundStyle(.secondary) }; Spacer(); Button("Annuler", role: .cancel) { creation = false }.keyboardShortcut(.cancelAction).disabled(copie); Button("Créer", action: creer).keyboardShortcut(.defaultAction).disabled(copie || nom.trimmingCharacters(in: .whitespaces).isEmpty) }
         }.padding(24).frame(width: 460)
+    }
+    private func choisir() {
+        let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false; p.prompt = "Choisir"
+        guard p.runModal() == .OK, let u = p.url else { return }
+        source = u; if nom.trimmingCharacters(in: .whitespaces).isEmpty { nom = u.lastPathComponent }
     }
     private func creer() {
         let n = nom.trimmingCharacters(in: .whitespaces)
-        guard !n.isEmpty else { return }
+        guard !n.isEmpty, !copie else { return }
+        if let s = source {
+            copie = true
+            Task {
+                defer { copie = false; creation = false }
+                do { ecran = .salon(try await m.creerDepuis(s, n, equipe: equipe)) } catch { erreur = error.localizedDescription }
+            }
+            return
+        }
         creation = false
         do { ecran = .salon(try m.creer(n, equipe: equipe)) } catch { erreur = error.localizedDescription }
     }

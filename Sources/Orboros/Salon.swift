@@ -12,6 +12,7 @@ struct Salon: View {
     @State private var survol = false
     @State private var erreur: String?
     @State private var apercu: Livre?
+    @State private var relire = false
     @FocusState private var saisie: Bool
 
     init(id: UUID, joints: [URL] = []) { self.id = id; _joints = State(initialValue: joints) }
@@ -25,7 +26,7 @@ struct Salon: View {
             conversation
             if panneau {
                 Rectangle().fill(Console.trait).frame(width: 1)
-                Panneau(id: id, montrer: montrer).frame(width: 372)
+                Panneau(id: id, montrer: montrer, relire: { relire = true }).frame(width: 372)
             }
         }
         .background(Console.fond)
@@ -36,11 +37,13 @@ struct Salon: View {
                 Button { m.pause(id) } label: { Label(pause ? "Reprendre" : "Pause", systemImage: pause ? "play.fill" : "pause.fill") }.help(pause ? "Reprendre" : "Mettre en pause après l'étape en cours")
             }
             Button { NotificationCenter.default.post(name: .renommerSalon, object: id) } label: { Label("Renommer", systemImage: "pencil") }.help("Renommer le salon")
-            Button { NSWorkspace.shared.open(URL(fileURLWithPath: p.dossier)) } label: { Label("Dossier", systemImage: "folder") }.help("Ouvrir le dossier du projet")
+            Button { NSWorkspace.shared.open(URL(fileURLWithPath: p.source ?? p.dossier)) } label: { Label("Dossier", systemImage: "folder") }.help("Ouvrir le dossier du projet")
             Button { panneau.toggle() } label: { Label("Console", systemImage: "slider.vertical.3") }.help("Afficher ou masquer la console")
         }
         .onAppear { saisie = true }
+        .task { if !marche { await m.actualiserChangements(id) } }
         .sheet(item: $apercu) { Apercu(livre: $0) }
+        .sheet(isPresented: $relire) { VueChangements(id: id, changements).environmentObject(m) }
         .alert("Refaire « \(aRefaire?.titre ?? "") »", isPresented: .init(get: { aRefaire != nil }, set: { if !$0 { aRefaire = nil } })) {
             TextField("Ce qu'il faut changer", text: $remarque)
             Button("Refaire") { if let t = aRefaire { m.refaire(t.id, id, remarque: remarque) }; remarque = "" }
@@ -75,14 +78,16 @@ struct Salon: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         if p.messages.isEmpty { vide }
-                        ForEach(p.messages) { x in Ligne(message: x, dossier: p.dossier, tache: validation(x), occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }, transparente: { m.rendreTransparente($0.id, id) }, montrer: montrer) }
+                        ForEach(p.messages) { x in Ligne(message: x, dossier: p.dossier, tache: validation(x), serie: x.tache.flatMap { m.serieEnAttente($0, id) }, serieAValider: x.serie.map { s in p.taches.contains { $0.serie == s && $0.etat == .aValider } } ?? false, validerSerie: { m.validerSerie($0, id) }, occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }, transparente: { m.rendreTransparente($0.id, id) }, montrer: montrer) }
                         ForEach(m.equipe(id).membres.filter { m.activite($0.id, id).actif }) { a in EnTrain(membre: a, activite: m.activite(a.id, id), pause: pause) }
                         ForEach(m.accords.filter { $0.projet == id }) { a in CarteAccord(accord: a) { m.repondre(a.id, $0, toujours: $1) }.padding(.leading, 48) }
+                        if !marche { decisions.padding(.leading, 48) }
                         Color.clear.frame(height: 1).id("bas")
                     }.padding(.horizontal, 28).padding(.vertical, 26).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
                 }
                 .defaultScrollAnchor(.bottom)
                 .onChange(of: m.accords.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
+                .onChange(of: marche) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
                 .onChange(of: p.messages.count) { withAnimation(.easeOut(duration: 0.2)) { s.scrollTo("bas", anchor: .bottom) } }
             }
             Rectangle().fill(Console.trait).frame(height: 1)
@@ -119,10 +124,26 @@ struct Salon: View {
         }.frame(minWidth: 380)
     }
 
+    private var changements: [Changement] { m.changements[id] ?? [] }
+    @ViewBuilder private var decisions: some View {
+        if p.interrompu {
+            let n = p.reprise?.restantes.count ?? 0
+            CarteChoix(titre: "Travail interrompu", icone: "pause.circle.fill", texte: n > 0 ? "Il reste \(n) tâche\(n > 1 ? "s" : ""). Ce qui était déjà fini est gardé." : "L'équipe peut reprendre ta dernière demande.", t: .bleu) {
+                Button("Reprendre") { m.reprendre(id) }.buttonStyle(Touche(couleur: Teinte.bleu.couleur))
+                Button("Laisser tomber") { m.abandonner(id) }
+            }
+        }
+        let l = changements.filter(\.propose).count, tous = changements.count
+        if tous > 0 {
+            CarteChoix(titre: l > 0 ? "\(l) changement\(l > 1 ? "s" : "") à relire" : "Des fichiers à relire", icone: "doc.badge.gearshape.fill", texte: "Ton dossier n'a pas encore bougé. Regarde ce que l'équipe a préparé, puis choisis ce que tu gardes.", t: .ambre) {
+                Button("Relire et appliquer") { relire = true }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A)))
+            }
+        }
+    }
     private var vide: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Que doit faire l'équipe ?").font(.system(size: 26, weight: .bold))
-            Text("Par exemple : « Fais 5 objets 3D pour mon jeu Roblox, style cartoon très coloré ».").font(.system(size: 14)).foregroundStyle(.secondary)
+            Text(p.source == nil ? "Par exemple : « Fais 5 objets 3D pour mon jeu Roblox, style cartoon très coloré »." : "L'équipe travaille sur une copie de ton dossier. Rien n'y change sans ton accord. Par exemple : « Explique-moi ce projet, puis propose une amélioration ».").font(.system(size: 14)).foregroundStyle(.secondary)
         }.padding(.vertical, 40)
     }
     private func montrer(_ f: String) { let d = URL(fileURLWithPath: p.dossier); apercu = Livre(url: d.appendingPathComponent(f), dossier: d) }
@@ -156,13 +177,20 @@ struct Ligne: View {
     let message: Message
     let dossier: String
     let tache: Tache?
+    var serie: Serie?
+    var serieAValider = false
+    var validerSerie: (UUID) -> Void = { _ in }
     let occupe: Bool
     var valider: (Tache) -> Void, refaire: (Tache) -> Void, troisD: (Tache) -> Void, transparente: (Tache) -> Void, montrer: (String) -> Void
     @State private var prompt = false
 
     var body: some View {
         if message.auteur == .systeme {
-            Label(message.texte, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).textSelection(.enabled).padding(.leading, 48)
+            VStack(alignment: .leading, spacing: 12) {
+                Label(message.texte, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                if let i = message.image { Vignette(chemin: i, legende: "Planche de la série") }
+                if serieAValider, let s = message.serie { Button { validerSerie(s) } label: { Label("Tout valider", systemImage: "checkmark.circle.fill") }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A))).disabled(occupe) }
+            }.padding(.leading, 48)
         } else {
             HStack(alignment: .top, spacing: 16) {
                 if case .agent(let a) = message.auteur { Logo(carte: a) }
@@ -200,7 +228,8 @@ struct Ligne: View {
     }
     @ViewBuilder private func boutons(_ t: Tache) -> some View {
         HStack(spacing: 12) {
-            if t.etat == .aValider { Button { valider(t) } label: { Label("Valider", systemImage: "checkmark.circle.fill") }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A))) }
+            if let s = serie, t.etat.debloque { Button { valider(t) } label: { Label("Valider et créer les \(s.restants.count) autres", systemImage: "checkmark.circle.fill") }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A))).disabled(occupe) }
+            else if t.etat == .aValider { Button { valider(t) } label: { Label("Valider", systemImage: "checkmark.circle.fill") }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A))) }
             else if t.etat == .finie { Label("Validée", systemImage: "checkmark.circle.fill").fontWeight(.semibold).foregroundStyle(Teinte.vert.couleur) }
             Button { refaire(t) } label: { Label("Refaire", systemImage: "arrow.clockwise") }.buttonStyle(Touche(couleur: teinte(0xC4502F, 0xC9523A))).disabled(occupe)
             if let f = t.fichier, !Detourage.estTransparente(f) { Button { transparente(t) } label: { Label("Fond transparent", systemImage: "square.dashed") }.buttonStyle(Touche(couleur: teinte(0x5B4BC4, 0x6656CF))).disabled(occupe).help("Retire le fond sur ton Mac, sans utiliser de tokens") }
@@ -276,6 +305,7 @@ struct Panneau: View {
     @EnvironmentObject var cat: Catalogue
     let id: UUID
     var montrer: (String) -> Void
+    var relire: () -> Void = {}
     @State private var ouvert: UUID?
     var body: some View {
         let taches = m.projet(id)?.taches ?? []
@@ -314,7 +344,16 @@ struct Panneau: View {
                     if taches.isEmpty { Text("\(e.chef?.nom ?? "Le chef") les ajoutera ici.").foregroundStyle(.secondary) }
                     ForEach(taches.reversed()) { ligne($0) }
                 }
-                let f = m.fichiers(id)
+                if let p = m.projet(id), let s = p.source {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Dossier du projet").font(.system(size: 14, weight: .semibold))
+                        Text((s as NSString).abbreviatingWithTildeInPath).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle).help(s)
+                        let n = m.changements[id]?.count ?? 0
+                        Button(n == 0 ? "Aucun changement à relire" : "Relire \(n) fichier\(n > 1 ? "s" : "")", action: relire).disabled(n == 0)
+                        if let a = p.applications?.last { Button("Annuler les \(a.faits.count) derniers fichiers appliqués") { m.annulerApplication(id) }.disabled(marche).help("Remet ton dossier comme il était avant") }
+                    }
+                }
+                let f = m.projet(id)?.source == nil ? m.fichiers(id) : []
                 if !f.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Fichiers").font(.system(size: 14, weight: .semibold))

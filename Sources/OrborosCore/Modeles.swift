@@ -34,6 +34,8 @@ public struct Tache: Codable, Identifiable, Equatable, Sendable {
     public var direct: Bool?
     /// La commande acceptée par le patron pour vérifier cette tâche.
     public var test: String?
+    /// La série dont cette image fait partie.
+    public var serie: UUID?
     public var debut: Date?
     public var fin: Date?
     public init(titre: String, consigne: String, responsable: Carte, genre: Genre) {
@@ -53,12 +55,39 @@ public struct Message: Codable, Identifiable, Equatable, Sendable {
     public var fichiers: [String]?
     /// Fichiers produits par l'équipe, relatifs au dossier du projet.
     public var livres: [String]?
+    /// La série montrée par cette planche.
+    public var serie: UUID?
     public init(_ auteur: Auteur, _ texte: String, image: String? = nil, tache: UUID? = nil, fichiers: [String]? = nil, livres: [String]? = nil) {
         self.auteur = auteur; self.texte = texte; self.image = image; self.tache = tache; self.fichiers = fichiers; self.livres = livres
     }
     public var nomAuteur: String {
         switch auteur { case .moi: "Patron"; case .systeme: "Info"; case .agent(let a): a.nom }
     }
+}
+
+/// Des images du même style. La première sert de modèle : les autres attendent qu'elle soit validée.
+public struct Serie: Codable, Identifiable, Equatable, Sendable {
+    public var id = UUID()
+    public var titre: String
+    public var consigne: String
+    public var modele: UUID
+    public var restants: [String]
+    public static let max = 20
+}
+
+/// De quoi repartir après une coupure.
+public struct Reprise: Codable, Equatable, Sendable {
+    /// Toutes les tâches de la demande ; vide si l'équipe n'avait pas encore de plan.
+    public var lot: [UUID] = []
+    /// Celles qui n'étaient pas finies.
+    public var restantes: [UUID] = []
+    public var rapide = false
+    public var serie: UUID?
+    /// Membres appelés avec @ qui n'ont pas encore répondu.
+    public var membres: [UUID] = []
+    /// Faux pendant le travail, vrai une fois interrompu.
+    public var arret = false
+    public init(lot: [UUID] = [], rapide: Bool = false, serie: UUID? = nil) { self.lot = lot; self.rapide = rapide; self.serie = serie }
 }
 
 public struct Projet: Codable, Identifiable, Equatable, Sendable {
@@ -81,6 +110,13 @@ public struct Projet: Codable, Identifiable, Equatable, Sendable {
     public var repos: Set<UUID>?
     /// Le patron a choisi « Toujours dans ce salon » pour les tests.
     public var testsAcceptes: Bool?
+    /// Le vrai dossier du patron, quand l'équipe travaille sur une copie. `dossier` est alors la copie.
+    public var source: String?
+    /// Ce qui a été posé dans le vrai dossier, du plus ancien au plus récent.
+    public var applications: [Application]?
+    public var series: [Serie]?
+    public var reprise: Reprise?
+    public var interrompu: Bool { reprise?.arret == true }
     public init(nom: String, dossier: String, equipe: UUID? = nil) { self.nom = nom; self.dossier = dossier; self.equipe = equipe }
 }
 
@@ -158,7 +194,7 @@ public enum Erreur: LocalizedError, Equatable {
         case .delai(let n): "\(n) n'a pas répondu à temps."
         case .appel(let m): m
         case .geminiDeconnecte: "Gemini n'est pas connecté en ligne de commande. Lance « gemini » une fois dans le Terminal, ou choisis « Gemini (dans Chrome) » pour ce membre."
-        case .plafond(let n): "Plafond de \(n) appels atteint pour cette demande. Écris « continue » pour repartir."
+        case .plafond(let n): "Plafond de \(n) appels atteint pour cette demande. Clique sur Reprendre pour continuer."
         case .imageAbsente: "Aucune image n'est arrivée dans Téléchargements."
         }
     }

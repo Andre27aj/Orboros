@@ -28,6 +28,13 @@ enum Capture {
             let d = URL(fileURLWithPath: p.dossier)
             for x in f { image(Apercu(livre: Livre(url: d.appendingPathComponent(x), dossier: d)), 980, 640, false, sortie.appendingPathComponent("apercu-\(x.replacingOccurrences(of: "/", with: "-")).png")) }
         }
+        if let p = m.projets.first(where: { $0.source != nil }) {
+            Task { await m.actualiserChangements(p.id) }; RunLoop.main.run(until: Date().addingTimeInterval(1))
+            for s in [false, true] {
+                image(Salon(id: p.id).environmentObject(m).environmentObject(cat), 1100, 900, s, sortie.appendingPathComponent("existant-\(s ? "sombre" : "clair").png"))
+                image(VueChangements(id: p.id, m.changements[p.id] ?? []).environmentObject(m), 1040, 640, s, sortie.appendingPathComponent("changements-\(s ? "sombre" : "clair").png"))
+            }
+        }
         for s in [false, true] { image(VueEquipes().environmentObject(m).environmentObject(cat), 1060, 820, s, sortie.appendingPathComponent("equipes-\(s ? "sombre" : "clair").png")) }
         image(Accueil {}.environmentObject(m), 800, 500, false, sortie.appendingPathComponent("accueil.png"))
         image(VueReglages().environmentObject(m).environmentObject(cat).environmentObject(Majeur()), 560, 640, false, sortie.appendingPathComponent("reglages.png"))

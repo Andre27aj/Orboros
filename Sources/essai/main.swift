@@ -35,6 +35,12 @@ do {
         try await Task.sleep(for: .seconds(4))
         print("pendant :", await VraiesIA.onglets()?.count ?? -1)
         print("fermés :", await VraiesIA.fermerGemini(sauf: avant)); print("après :", await VraiesIA.onglets()?.count ?? -1)
+    case "copie":
+        // Mesure la copie d'un vrai dossier, sans aucune IA. L'original est seulement lu.
+        let m = await Moteur(ia: ia, stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))
+        var t = Date(); let id = try await m.creerDepuis(URL(fileURLWithPath: a[2]), "copie"); print("copie :", Date().timeIntervalSince(t), "s")
+        t = Date(); await m.actualiserChangements(id); print("changements :", await m.changements[id]?.count ?? -1, Date().timeIntervalSince(t), "s")
+        print("fichiers :", await m.fichiers(id, max: 100_000).count); try? FileManager.default.removeItem(at: base)
     case "transparent": print(try await Detourage.detourer(URL(fileURLWithPath: a[2])).path)
     case "image": let r = try await ia.image(a[2], vers: base.appendingPathComponent("image.png"), membre: a.contains("--agy") ? Trouvee(.antigravity, "gemini-4-carbon-low", titre: "").membre : Equipe.polyvalente().membres[2], discussion: nil, pieces: a.dropFirst(3).filter { $0 != "--agy" }.map { URL(fileURLWithPath: $0) }); print(r.texte); r.usages.forEach { print($0.qui.nom, $0.modele, $0.total, $0.duree) }
     default:
@@ -43,7 +49,8 @@ do {
         let e: Equipe = switch a[1] { case "equipe-locale": Equipe.locale(ollama: l)!; case "equipe-dev": .developpement(); case "equipe-fichier": try JSONDecoder().decode([Equipe].self, from: Data(contentsOf: URL(fileURLWithPath: ProcessInfo.processInfo.environment["EQUIPES"] ?? "")))[0]; default: .polyvalente(ollama: l) }
         await MainActor.run { m.equipes = [e] }
         print("équipe :", e.membres.map { "\($0.nom) = \($0.ia.rawValue) \($0.modele)" })
-        let id = try await m.creer("Essai")
+        let vrai = ProcessInfo.processInfo.environment["DOSSIER"].map { URL(fileURLWithPath: $0) }
+        let id = vrai == nil ? try await m.creer("Essai") : try await m.creerDepuis(vrai!, "Essai")
         try await m.envoyer(a[2], id, fichiers: a.dropFirst(3).map { URL(fileURLWithPath: $0) })
         // Remplace le patron : accepte chaque test proposé.
         let oui = Task { @MainActor in while !Task.isCancelled { for x in m.accords { print("ACCORD :", x.commande, "|", x.raison); m.repondre(x.id, true) }; try? await Task.sleep(for: .milliseconds(200)) } }
@@ -53,6 +60,9 @@ do {
             await m.arreter(id); await m.attendreFin(id); print("arrêté en", Date().timeIntervalSince(t), "s")
         }
         await m.attendreFin(id)
+        // Remplace le patron : valide le modèle d'une série, puis applique les changements proposés.
+        if let x = await m.projet(id)!.taches.first(where: { $0.serie != nil }), x.etat == .aValider { await m.valider(x.id, id); await m.attendreFin(id) }
+        if vrai != nil { let l = await m.changements[id] ?? []; print("CHANGEMENTS :", l.map { "\($0.chemin) \($0.propose)" }); if ProcessInfo.processInfo.environment["APPLIQUER"] != nil { await m.appliquer(l.filter(\.propose).map(\.chemin), id); await m.attendreFin(id) } }
         let p = await m.projet(id)!
         for x in p.messages { print("[\(x.nomAuteur)] \(x.texte.coupe(500))\n") }
         for t in p.taches { print(t.etat.rawValue, t.responsable.nom, t.genre.rawValue, t.titre, t.fichier ?? "") }

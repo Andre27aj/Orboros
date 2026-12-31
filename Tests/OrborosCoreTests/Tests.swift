@@ -13,6 +13,7 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
     var piecesImage: [[String]] = []
     var geste = #"{"message":"salut","action":"repondre"}"#, retenir = "[]"
     var geminiEnPanne = false, lent = false
+    var pannes = 0, enPanne: @Sendable () async -> Void = {}
     var dessin: Data?, prompts: [String] = []
     func note(_ s: String) { v.withLock { journal.append(s) } }
     var fichiers = #"[{"chemin":"src/a.js","contenu":"1"},{"chemin":"../dehors.txt","contenu":"x"}]"#
@@ -20,6 +21,7 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
     func demander(_ d: Demande) async throws -> Reponse {
         var u = Usage(d.membre.carte, modele: d.membre.modele); u.entree = 10; u.sortie = 5
         v.withLock { demandes.append(d) }
+        if v.withLock({ pannes > 0 ? { pannes -= 1; return true }() : false }) { await enPanne(); throw Erreur.appel("coupé") }
         if lent { try await Task.sleep(for: .seconds(20)) }
         func j(_ s: String) -> Reponse { Reponse(texte: s, json: Data(s.utf8), usages: [u]) }
         guard let s = d.schema else {
@@ -284,6 +286,164 @@ final class MoteurTests: XCTestCase {
         XCTAssertEqual(Moteur(ia: ia, stock: m.stock).projets, m.projets)
         XCTAssertEqual(URL(fileURLWithPath: m.projet(id)!.dossier).lastPathComponent, "ete-a-paris")
         let deux = try! m.creer("Été à Paris"); XCTAssertTrue(m.projet(deux)!.dossier.hasSuffix("-2"))
+    }
+}
+
+@MainActor
+final class ProjetExistantTests: XCTestCase {
+    var ia: FausseIA!, m: Moteur!, tmp: URL!, vrai: URL!, id: UUID!
+    let f = FileManager.default
+    override func setUp() async throws {
+        tmp = f.temporaryDirectory.appendingPathComponent(UUID().uuidString); vrai = tmp.appendingPathComponent("Mon jeu")
+        for (c, s) in ["src/a.js": "ancien", "lisez.md": "salut", ".env": "SECRET=1", ".git/config": "x", "cle.pem": "PRIVE", "node_modules/x/i.js": "x"] { try ecrire(c, s) }
+        try f.setAttributes([.posixPermissions: 0o755], ofItemAtPath: vrai.path + "/src/a.js")
+        ia = FausseIA(); ia.fichiers = #"[{"chemin":"src/a.js","contenu":"neuf"},{"chemin":"src/b.js","contenu":"b"}]"#
+        m = Moteur(ia: ia, stock: Stockage(racine: tmp.appendingPathComponent("a"), projets: tmp.appendingPathComponent("p")))
+        m.reglages.proposerTests = false
+        m.equipes = [Equipe(nom: "T", membres: [Membre(nom: "Max", role: "r", ia: .service, modele: "m", teinte: .bleu, talents: [.fichiers])])]
+        ia.plan = #"{"message":"ok","taches":[{"titre":"Coder","consigne":"change a.js","responsable":"Max","genre":"fichiers"}]}"#
+        id = try await m.creerDepuis(vrai, "Mon jeu")
+    }
+    override func tearDown() async throws { try? f.removeItem(at: tmp) }
+    func ecrire(_ c: String, _ s: String) throws { let u = vrai.appendingPathComponent(c); try f.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true); try s.write(to: u, atomically: true, encoding: .utf8) }
+    func lire(_ c: String) -> String? { try? String(contentsOf: vrai.appendingPathComponent(c), encoding: .utf8) }
+    func copie(_ c: String) -> String { m.projet(id)!.dossier + "/" + c }
+    func lancer() async throws { try m.envoyer("améliore a.js", id); await m.attendreFin(id) }
+
+    func testRienDeSecretDansLaCopie() {
+        XCTAssertEqual(m.fichiers(id), ["lisez.md", "src/a.js"])
+        for c in [".env", ".git", "cle.pem", "node_modules"] { XCTAssertFalse(f.fileExists(atPath: copie(c)), c) }
+    }
+    func testAppliquerPuisAnnuler() async throws {
+        try await lancer()
+        XCTAssertEqual(lire("src/a.js"), "ancien", "rien ne bouge sans accord"); XCTAssertNil(lire("src/b.js"))
+        XCTAssertEqual(m.changements[id]!.filter(\.propose).map(\.chemin), ["src/a.js", "src/b.js"])
+        XCTAssertTrue(ia.demandes.contains { $0.schema?.contains("contenu") == true && $0.prompt.contains("--- src/a.js\nancien") && !$0.prompt.contains("--- lisez.md") })
+        m.appliquer(["src/a.js", "src/b.js"], id); await m.attendreFin(id)
+        XCTAssertEqual(lire("src/a.js"), "neuf"); XCTAssertEqual(lire("src/b.js"), "b"); XCTAssertEqual(m.changements[id], [])
+        XCTAssertEqual(try f.attributesOfItem(atPath: vrai.path + "/src/a.js")[.posixPermissions] as? Int, 0o755)
+        XCTAssertEqual(lire(".env"), "SECRET=1")
+        m.annulerApplication(id); await m.attendreFin(id)
+        XCTAssertEqual(lire("src/a.js"), "ancien"); XCTAssertNil(lire("src/b.js"))
+        XCTAssertEqual(m.changements[id]!.map(\.chemin), ["src/a.js", "src/b.js"], "le travail reste proposé"); XCTAssertEqual(m.projet(id)!.applications, [])
+    }
+    func testAnnulerRespecteLesRetouches() async throws {
+        try await lancer(); m.appliquer(["src/a.js", "src/b.js"], id); await m.attendreFin(id)
+        try ecrire("src/a.js", "retouché à la main"); m.annulerApplication(id); await m.attendreFin(id)
+        XCTAssertEqual(lire("src/a.js"), "retouché à la main"); XCTAssertNil(lire("src/b.js"))
+        XCTAssertTrue(m.projet(id)!.messages.last!.texte.contains("Laissés tels quels"))
+    }
+    func testConflitEtSynchronisation() async throws {
+        try await lancer()
+        try ecrire("src/a.js", "changé par le patron"); try ecrire("lisez.md", "v2"); try ecrire("neuf.txt", "n")
+        await m.actualiserChangements(id)
+        let c = m.changements[id]!.first { $0.chemin == "src/a.js" }!
+        XCTAssertTrue(c.conflit); XCTAssertFalse(c.propose)
+        ia.genre = "discussion"; try m.envoyer("ça va ?", id); await m.attendreFin(id)
+        XCTAssertEqual(try String(contentsOfFile: copie("lisez.md"), encoding: .utf8), "v2"); XCTAssertTrue(f.fileExists(atPath: copie("neuf.txt")))
+        XCTAssertEqual(try String(contentsOfFile: copie("src/a.js"), encoding: .utf8), "neuf", "le travail de l'équipe est gardé")
+        try f.removeItem(at: vrai.appendingPathComponent("lisez.md")); try m.envoyer("et là ?", id); await m.attendreFin(id)
+        XCTAssertFalse(f.fileExists(atPath: copie("lisez.md"))); XCTAssertEqual(m.changements[id]!.map(\.chemin), ["src/a.js", "src/b.js"])
+    }
+    func testEcarter() async throws {
+        try await lancer(); m.rejeter(["src/a.js", "src/b.js"], id); await m.attendreFin(id)
+        XCTAssertEqual(m.changements[id], []); XCTAssertEqual(lire("src/a.js"), "ancien"); XCTAssertEqual(try String(contentsOfFile: copie("src/a.js"), encoding: .utf8), "ancien")
+    }
+    func testToutOuRien() async throws {
+        try await lancer()
+        try f.setAttributes([.posixPermissions: 0o555], ofItemAtPath: vrai.path + "/src")
+        defer { try? f.setAttributes([.posixPermissions: 0o755], ofItemAtPath: vrai.path + "/src") }
+        try "x".write(toFile: copie("lisez.md"), atomically: true, encoding: .utf8)
+        m.appliquer(["lisez.md", "src/a.js"], id); await m.attendreFin(id)
+        XCTAssertEqual(lire("lisez.md"), "salut"); XCTAssertEqual(lire("src/a.js"), "ancien"); XCTAssertNil(m.projet(id)!.applications)
+        XCTAssertTrue(m.projet(id)!.messages.last!.texte.contains("Rien n'a été changé"))
+    }
+    func testLienQuiSort() async throws {
+        try await lancer(); let dehors = tmp.appendingPathComponent("dehors"); try f.createDirectory(at: dehors, withIntermediateDirectories: true)
+        try f.removeItem(at: vrai.appendingPathComponent("src")); try f.createSymbolicLink(at: vrai.appendingPathComponent("src"), withDestinationURL: dehors)
+        m.appliquer(["src/b.js"], id); await m.attendreFin(id)
+        XCTAssertEqual(try f.contentsOfDirectory(atPath: dehors.path), [])
+    }
+    func testDossiersRefuses() {
+        let m = f.homeDirectoryForCurrentUser
+        for u in [URL(fileURLWithPath: "/"), m, m.deletingLastPathComponent(), m.appendingPathComponent("Library"), tmp!, tmp.appendingPathComponent("p")] { XCTAssertThrowsError(try Copie.verifier(u, interdits: [tmp.appendingPathComponent("p")]), u.path) }
+        XCTAssertNoThrow(try Copie.verifier(vrai, interdits: [tmp.appendingPathComponent("p")]))
+    }
+    func testDifferences() {
+        let l = Differences.lignes((1...20).map(String.init).joined(separator: "\n"), (1...20).map { $0 == 10 ? "dix" : String($0) }.joined(separator: "\n"))!
+        XCTAssertEqual(l.filter { $0.sorte == .plus }.map(\.texte), ["dix"]); XCTAssertEqual(l.filter { $0.sorte == .moins }.map(\.texte), ["10"])
+        XCTAssertEqual(l.filter { $0.sorte == .pareil }.count, 6); XCTAssertEqual(l.filter { $0.sorte == .saut }.count, 2)
+        XCTAssertEqual(Differences.lignes("a", "a"), []); XCTAssertEqual(Differences.lignes("", "a\nb")!.count, 2)
+    }
+}
+
+@MainActor
+final class SerieEtRepriseTests: XCTestCase {
+    var ia: FausseIA!, m: Moteur!, id: UUID!, tmp: URL!
+    override func setUp() async throws {
+        tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        ia = FausseIA(); m = neuf(); m.reglages.proposerTests = false
+        m.equipes = [Equipe(nom: "T", membres: [Membre(nom: "Léa", role: "r", ia: .claude, modele: "m", teinte: .bleu, talents: [.texte, .direction]), Membre(nom: "Anti", role: "r", ia: .antigravity, modele: "m", teinte: .vert, talents: [.images])])]
+        let c = CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(.white); c.fill(CGRect(x: 0, y: 0, width: 40, height: 40)); c.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1)); c.fill(CGRect(x: 10, y: 10, width: 20, height: 20))
+        ia.dessin = NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])
+        id = try m.creer("Icônes")
+    }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: tmp) }
+    func neuf() -> Moteur { Moteur(ia: ia, stock: Stockage(racine: tmp.appendingPathComponent("a"), projets: tmp.appendingPathComponent("p"))) }
+    let serie = #"{"message":"ok","taches":[{"titre":"Reliques","consigne":"style doré","responsable":"Anti","genre":"serie","elements":["une coupe","une lame","un anneau"]}]}"#
+    var taches: [Tache] { m.projet(id)!.taches }
+
+    func testSerieAttendLeModele() async throws {
+        ia.genre = "rapide"; ia.plan = serie; try m.envoyer("3 icônes", id); await m.attendreFin(id)
+        XCTAssertEqual(ia.prompts.count, 1, "les autres attendent la validation"); XCTAssertEqual(m.serieEnAttente(taches[0].id, id)?.restants, ["une lame", "un anneau"])
+        XCTAssertFalse(m.projet(id)!.interrompu)
+        m.valider(taches[0].id, id); await m.attendreFin(id)
+        XCTAssertEqual(ia.prompts.count, 3); XCTAssertEqual(taches.map(\.etat), [.finie, .aValider, .aValider])
+        let ref = (taches[0].fichier! as NSString).lastPathComponent
+        XCTAssertEqual(ia.piecesImage.suffix(2), [[ref], [ref]]); XCTAssertTrue(ia.prompts[1].contains("une lame") && ia.prompts[1].contains("style doré"))
+        let p = m.projet(id)!.messages.last!; XCTAssertEqual(p.serie, taches[0].serie); XCTAssertNotNil(NSImage(contentsOfFile: p.image!))
+        m.validerSerie(p.serie!, id); XCTAssertTrue(taches.allSatisfy { $0.etat == .finie }); XCTAssertNil(m.serieEnAttente(taches[0].id, id))
+    }
+    func testSerieRefaitCeQuiDetonne() async throws {
+        ia.genre = "rapide"; ia.plan = serie; ia.avis = [#"{"ok":true,"remarque":"bien"}"#, #"{"remarque":"la 3 est bleue","refaire":[1,3,9]}"#]
+        try m.envoyer("3 icônes", id); await m.attendreFin(id); m.valider(taches[0].id, id); await m.attendreFin(id)
+        XCTAssertEqual(taches.map(\.essais), [1, 1, 2], "ni le modèle ni un numéro inventé"); XCTAssertTrue(ia.prompts.last!.contains("la 3 est bleue"))
+    }
+    func testSerieTransparente() async throws {
+        ia.genre = "rapide"; ia.plan = serie; try m.envoyer("3 icônes fond transparent", id); await m.attendreFin(id); m.valider(taches[0].id, id); await m.attendreFin(id)
+        XCTAssertTrue(taches.allSatisfy { Detourage.estTransparente($0.fichier!) }); XCTAssertFalse(ia.piecesImage.last![0].contains("transparent"), "le modèle envoyé est l'original")
+    }
+    func testReprendreApresFermeture() async throws {
+        ia.plan = #"{"message":"ok","taches":[{"titre":"A","consigne":"c","responsable":"Léa","genre":"texte"},{"titre":"B","consigne":"c","responsable":"Léa","genre":"texte","depend":[0]}]}"#
+        try m.envoyer("go", id); await m.attendreFin(id)
+        // Comme si l'app avait été coupée pendant B.
+        var p = m.projet(id)!; let a = p.taches[0]
+        p.taches[1].etat = .enCours; p.reprise = Reprise(lot: p.taches.map(\.id)); try m.stock.enregistrer(p)
+        ia.journal = []; m = neuf()
+        XCTAssertTrue(m.projet(id)!.interrompu); XCTAssertEqual(taches[1].etat, .echec)
+        m.reprendre(id); await m.attendreFin(id)
+        XCTAssertEqual(taches.map(\.etat), [.finie, .finie]); XCTAssertEqual(taches[0], a, "ce qui était fini n'est pas refait")
+        XCTAssertEqual(ia.journal, ["Léa", "avis:Anti", "bilan"]); XCTAssertNil(m.projet(id)!.reprise)
+    }
+    func testReprendreAvantLePlanEtAbandonner() async throws {
+        ia.lent = true; ia.genre = "discussion"; try m.envoyer("go", id); try await Task.sleep(for: .milliseconds(100)); m.arreter(id); await m.attendreFin(id)
+        XCTAssertTrue(m.projet(id)!.interrompu); ia.lent = false
+        m.reprendre(id); await m.attendreFin(id)
+        XCTAssertNil(m.projet(id)!.reprise); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "idée")
+        ia.lent = true; try m.envoyer("go", id); try await Task.sleep(for: .milliseconds(100)); m.arreter(id); await m.attendreFin(id); m.abandonner(id)
+        XCTAssertFalse(m.projet(id)!.interrompu)
+    }
+    func testReprendreApresPlafond() async throws {
+        m.reglages.appelsMax = 3; ia.plan = #"{"message":"ok","taches":[{"titre":"A","consigne":"c","responsable":"Léa","genre":"texte"}]}"#
+        try m.envoyer("go", id); await m.attendreFin(id); XCTAssertTrue(m.projet(id)!.interrompu)
+        m.reprendre(id); await m.attendreFin(id); XCTAssertEqual(taches[0].etat, .finie); XCTAssertNil(m.projet(id)!.reprise)
+    }
+    func testAppelCoupeParLaVeille() async throws {
+        ia.genre = "discussion"; m.delaiReveil = .milliseconds(5); ia.pannes = 1; ia.enPanne = { [m] in await MainActor.run { m!.reveil() } }
+        try m.envoyer("go", id); await m.attendreFin(id); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "idée")
+        ia.pannes = 1; ia.enPanne = {}
+        try m.envoyer("go", id); await m.attendreFin(id); XCTAssertTrue(m.projet(id)!.interrompu, "sans veille, une panne n'est pas répétée")
     }
 }
 

@@ -42,6 +42,9 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 - **IA déjà installées :** l'app repère Claude Code, Antigravity (`agy`), Codex et tes modèles Ollama, et propose de les ajouter à l'équipe. Antigravity sait aussi créer des images, sans passer par Chrome. Antigravity et Codex n'ont accès ni à tes fichiers personnels ni au reste du Mac.
 - **Une seule IA :** écris `@Gemini` ou `@Claude` pour ne parler qu'à elle.
 - **Fond transparent :** demande-le dans ton message, ou clique sur **Fond transparent** sous une image. Le découpage se fait sur ton Mac, sans token, et l'original est gardé. Un trou au milieu de l'objet (une anse, un anneau) garde la couleur du fond.
+- **Projet existant :** à la création d'un salon, choisis **Projet existant…**. L'équipe travaille sur une copie du dossier, tu relis chaque différence, puis tu appliques ce que tu gardes. Les anciens fichiers sont sauvegardés et la dernière application s'annule en un clic. Les fichiers cachés, les clés reconnues à leur nom et les paquets installés ne sont pas copiés ; le reste peut être lu par les IA de l'équipe. L'équipe ne peut pas supprimer de fichier.
+- **Séries d'images :** « 10 icônes, même style ». L'équipe dessine d'abord un modèle ; une fois validé, il sert de référence aux autres (20 images au maximum), puis une planche les compare.
+- **Reprise :** après une fermeture, un arrêt ou une limite atteinte, **Reprendre** repart de ce qui n'était pas fini. Le Mac ne se met pas en veille tout seul pendant un travail.
 - **Petites demandes :** une image ou un texte court se fait sans débat ni bilan. Ça se désactive dans les Réglages.
 - **Aperçu :** clique sur un fichier produit pour voir la page, le code ou le document dans l'app.
 - **Tests :** l'app peut lancer le code produit, avec ton accord, sur une copie isolée : sans internet et sans accès à tes autres fichiers. L'équipe corrige si ça échoue.
@@ -49,7 +52,7 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 - **Notifications :** quand l'équipe a fini, te répond ou attend ton accord.
 - **Tu gardes la main :** pause, bouton **Interrompre**, validation des images, nombre d'appels limité par demande.
 - **Tes fichiers :** joins-les avec le trombone ou glisse-les dans la conversation (PDF, Word, texte, code, CSV, images ; 20 par message, 50 Mo chacun). Ils sont copiés dans `recus/` et envoyés aux IA de l'équipe, donc aussi aux services en ligne si tu en utilises.
-- **Dossier du projet :** l'équipe écrit seulement dans le dossier du projet et ne lance aucun code hors des tests que tu acceptes.
+- **Dossier du projet :** l'équipe écrit seulement dans le dossier du projet, ou dans sa copie, et ne lance aucun code hors des tests que tu acceptes.
 - **Clés :** elles sont dans le trousseau de ton Mac, et ne partent qu'en https.
 - **Coût :** les services en ligne facturent chaque appel. Conduire Chrome passe par Claude et consomme beaucoup de tokens (150 000 à 440 000 par échange pendant les essais, surtout du cache).
 - **Conditions de Google :** vérifie que cet usage automatisé de Gemini les respecte.

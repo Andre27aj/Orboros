@@ -16,9 +16,7 @@ public struct Stockage: Sendable {
         let f = (try? FileManager.default.contentsOfDirectory(at: racine.appendingPathComponent("salons"), includingPropertiesForKeys: nil)) ?? []
         return f.filter { $0.pathExtension == "json" }.compactMap { u in
             guard var p = try? JSONDecoder().decode(Projet.self, from: Data(contentsOf: u)) else { return nil }
-            for i in p.taches.indices where [.enCours, .relecture, .aFaire].contains(p.taches[i].etat) {
-                p.taches[i].etat = .echec; p.taches[i].resultat = "Interrompue à la fermeture de l'app."
-            }
+            p.interrompre("Interrompue à la fermeture de l'app.")
             return p
         }.sorted { $0.creation > $1.creation }
     }
@@ -32,6 +30,14 @@ public struct Stockage: Sendable {
         try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }
+
+    private func fichierBase(_ p: UUID) -> URL { racine.appendingPathComponent("bases/\(p.uuidString).json") }
+    func base(_ p: UUID) throws -> Copie.Base { try JSONDecoder().decode(Copie.Base.self, from: Data(contentsOf: fichierBase(p))) }
+    func enregistrer(_ b: Copie.Base, _ p: UUID) throws {
+        try FileManager.default.createDirectory(at: racine.appendingPathComponent("bases"), withIntermediateDirectories: true)
+        try JSONEncoder().encode(b).write(to: fichierBase(p), options: .atomic)
+    }
+    func sauvegardes(_ p: UUID) -> URL { racine.appendingPathComponent("sauvegardes/\(p.uuidString)") }
 
     private var journal: URL { racine.appendingPathComponent("consommation.jsonl") }
     public func usages() -> [Usage] {
@@ -58,6 +64,17 @@ public struct Stockage: Sendable {
         (try? JSONDecoder().decode(Reglages.self, from: Data(contentsOf: racine.appendingPathComponent("reglages.json")))) ?? Reglages()
     }
     public func enregistrer(_ r: Reglages) { try? JSONEncoder().encode(r).write(to: racine.appendingPathComponent("reglages.json"), options: .atomic) }
+}
+
+extension Projet {
+    /// Marque ce qui n'est pas fini, et garde de quoi reprendre.
+    mutating func interrompre(_ raison: String) {
+        var l: [UUID] = []
+        for i in taches.indices where [.enCours, .relecture, .aFaire].contains(taches[i].etat) {
+            l.append(taches[i].id); taches[i].etat = .echec; taches[i].fin = Date(); taches[i].resultat = raison
+        }
+        if reprise != nil, !interrompu { reprise!.arret = true; reprise!.restantes = l }
+    }
 }
 
 public struct Resume: Equatable, Sendable {
