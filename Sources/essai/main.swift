@@ -35,6 +35,7 @@ do {
         try await Task.sleep(for: .seconds(4))
         print("pendant :", await VraiesIA.onglets()?.count ?? -1)
         print("fermés :", await VraiesIA.fermerGemini(sauf: avant)); print("après :", await VraiesIA.onglets()?.count ?? -1)
+    case "transparent": print(try await Detourage.detourer(URL(fileURLWithPath: a[2])).path)
     case "image": let r = try await ia.image(a[2], vers: base.appendingPathComponent("image.png"), membre: a.contains("--agy") ? Trouvee(.antigravity, "gemini-4-carbon-low", titre: "").membre : Equipe.polyvalente().membres[2], discussion: nil, pieces: a.dropFirst(3).filter { $0 != "--agy" }.map { URL(fileURLWithPath: $0) }); print(r.texte); r.usages.forEach { print($0.qui.nom, $0.modele, $0.total, $0.duree) }
     default:
         let m = await Moteur(ia: ia, stock: Stockage(racine: base.appendingPathComponent("app"), projets: base.appendingPathComponent("projets")))

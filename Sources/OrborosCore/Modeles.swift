@@ -135,6 +135,8 @@ public struct Reglages: Codable, Equatable, Sendable {
     public var alerteTokensJour = 10_000_000
     /// Proposer de lancer le code produit, dans un espace isolé.
     public var proposerTests = true
+    /// Les petites demandes se font sans débat ni bilan.
+    public var modeRapide = true
     public init() {}
     /// Un réglage absent garde sa valeur par défaut : une nouvelle version ne remet pas tout à zéro.
     public init(from d: Decoder) throws {
@@ -143,6 +145,7 @@ public struct Reglages: Codable, Equatable, Sendable {
         dossierProjets = try c.decodeIfPresent(String.self, forKey: .dossierProjets) ?? dossierProjets
         appelsMax = try c.decodeIfPresent(Int.self, forKey: .appelsMax) ?? appelsMax
         proposerTests = try c.decodeIfPresent(Bool.self, forKey: .proposerTests) ?? proposerTests
+        modeRapide = try c.decodeIfPresent(Bool.self, forKey: .modeRapide) ?? modeRapide
         alerteTokensJour = try c.decodeIfPresent(Int.self, forKey: .alerteTokensJour) ?? alerteTokensJour
     }
 }

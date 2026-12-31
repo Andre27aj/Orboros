@@ -55,8 +55,8 @@ final class Catalogue: ObservableObject {
         switch m.ia {
         case .claude: return claude ? nil : "Claude Code n'est pas installé sur ce Mac."
         case .gemini: return !chrome ? "Google Chrome n'est pas installé." : claude ? nil : "Il faut Claude Code pour conduire Chrome."
-        case .antigravity: return mac.antigravity.map(\.souci) ?? "Antigravity (agy) n'est pas installé sur ce Mac."
-        case .codex: return mac.codex.map(\.souci) ?? "Codex n'est pas installé sur ce Mac."
+        case .antigravity: return mac.antigravity.map(\.souci) ?? (Outils.chemin("agy") == nil ? "Antigravity (agy) n'est pas installé sur ce Mac." : nil)
+        case .codex: return mac.codex.map(\.souci) ?? (Outils.chemin("codex") == nil ? "Codex n'est pas installé sur ce Mac." : nil)
         case .geminiCLI: return geminiCLI ? nil : "Lance « gemini » une fois dans le Terminal pour le connecter."
         case .ollama:
             guard let o = ollama else { return "Ollama n'est pas lancé." }

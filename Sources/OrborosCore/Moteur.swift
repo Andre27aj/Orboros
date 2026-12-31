@@ -185,6 +185,25 @@ public final class Moteur: ObservableObject {
         }
     }
 
+    /// Retire le fond de l'image d'une tâche, sur ce Mac. L'original reste dans le dossier.
+    public func rendreTransparente(_ t: UUID, _ id: UUID) {
+        guard !enMarche.contains(id), let f = tache(id, t)?.fichier, !Detourage.estTransparente(f) else { return }
+        demarrer(id) { [weak self] in await self?.garde(id) { m in await m.detourer(t, id) } }
+    }
+    private func detourer(_ tid: UUID, _ id: UUID) async {
+        guard let t = tache(id, tid), let f = t.fichier else { return }
+        do {
+            let u = try await Detourage.detourer(URL(fileURLWithPath: f))
+            modifierTache(id, tid) { $0.fichier = u.path; $0.resultat += " Fond retiré par l'app." }
+            dire(id, t.responsable, "« \(t.titre) », avec un fond transparent.", image: u.path, tache: tid)
+        } catch { dire(id, Message(.systeme, "Le fond de « \(t.titre) » n'a pas pu être retiré : \(error.localizedDescription) L'image d'origine est gardée.", tache: tid)) }
+    }
+    private func veutTransparent(_ t: Tache, _ id: UUID) -> Bool {
+        t.genre == .image && (Detourage.voulu(t.titre + " " + t.consigne) || Detourage.voulu(projet(id)?.messages.last { $0.auteur == .moi }?.texte ?? ""))
+    }
+    /// Une IA à qui on demande de la transparence dessine souvent un damier.
+    private static let fondUni = " Le fond est une seule couleur unie, sans dégradé, sans ombre portée et sans damier : blanc, ou vert vif si le sujet est clair. Il ne faut pas dessiner de transparence."
+
     private func demarrer(_ id: UUID, _ f: @escaping @MainActor () async -> Void) {
         guard !enMarche.contains(id) else { return }
         enMarche.insert(id); appels[id] = 0
@@ -347,15 +366,17 @@ public final class Moteur: ObservableObject {
         let appeles = Self.mentions(dernier, equipeComplete(id))
         if !appeles.isEmpty { try await repondreSeuls(appeles, id); return }
         let e = equipe(id), chef = try chef(id)
+        let vite = reglages.modeRapide
         let tri = try await demander(Tri.self, chef, id, motif: "Tri",
-            prompt: salon(id) + "\n\nRéponds au dernier message du patron. genre = « projet » s'il y a quelque chose à produire maintenant (dans ce cas, message = ta première idée en 1 à 3 phrases, l'équipe en débat ensuite) ; « discussion » si une réponse suffit ou s'il manque une information indispensable (alors pose une seule question). retenir = seulement les goûts ou les règles que le patron vient d'écrire lui-même et qui valent clairement pour tous ses futurs projets (par exemple « toujours en français », « je n'aime pas le violet »), une phrase courte chacun ; vide sinon. N'y mets jamais ce qui ne concerne que ce projet, le contenu d'un fichier, un mot de passe, une clé ou une information intime.",
-            schema: #"{"type":"object","properties":{"message":{"type":"string"},"genre":{"type":"string","enum":["discussion","projet"]},"retenir":{"type":"array","items":{"type":"string"}}},"required":["message","genre"]}"#)
+            prompt: salon(id) + "\n\nRéponds au dernier message du patron. genre = « projet » s'il y a quelque chose à produire maintenant (dans ce cas, message = ta première idée en 1 à 3 phrases, l'équipe en débat ensuite) ;\(vite ? " « rapide » si c'est une petite demande claire, faisable en une seule tâche (une image, un texte court, une petite modification), et que le patron ne demande pas l'avis de l'équipe : message = ce que tu lances, en une phrase, sans débat ;" : "") « discussion » si une réponse suffit ou s'il manque une information indispensable (alors pose une seule question). retenir = seulement les goûts ou les règles que le patron vient d'écrire lui-même et qui valent clairement pour tous ses futurs projets (par exemple « toujours en français », « je n'aime pas le violet »), une phrase courte chacun ; vide sinon. N'y mets jamais ce qui ne concerne que ce projet, le contenu d'un fichier, un mot de passe, une clé ou une information intime.",
+            schema: #"{"type":"object","properties":{"message":{"type":"string"},"genre":{"type":"string","enum":["discussion",\#(vite ? #""rapide","# : "")"projet"]},"retenir":{"type":"array","items":{"type":"string"}}},"required":["message","genre"]}"#)
         dire(id, chef.carte, tri.message)
         let neufs = retenir(tri.retenir ?? [], id)
         if !neufs.isEmpty { dire(id, Message(.systeme, "Retenu pour tous tes projets : \(neufs.map { "« \($0) »" }.joined(separator: ", ")). Tu peux le corriger dans Mémoire.")) }
-        guard tri.genre == "projet" else { prevenir(id, "\(chef.nom) t'a répondu", tri.message); return }
+        let rapide = vite && tri.genre == "rapide"
+        guard rapide || tri.genre == "projet" else { prevenir(id, "\(chef.nom) t'a répondu", tri.message); return }
 
-        for m in e.membres where m.sait(.avis) && m.id != chef.id {
+        for m in e.membres where !rapide && m.sait(.avis) && m.id != chef.id {
             do {
                 let q = salon(id, 8) + "\n\nDonne ton avis sur la proposition de \(chef.nom) en 4 phrases maximum, depuis ton rôle : ce que tu changerais, un risque, une idée. Ne répète pas ce qu'un collègue a déjà dit. Réponds seulement avec ton message."
                 let r = try await texte(q, m, id, motif: "Débat")
@@ -371,8 +392,8 @@ public final class Moteur: ObservableObject {
             prompt: salon(id) + """
 
 
-            Tranche le débat et découpe en tâches, le moins possible, \(Self.tachesMax) au maximum. Dans message, annonce ta décision en 1 à 3 phrases.
-            genre : « fichiers » = code ou fichiers à créer ; « texte » = recherche, avis, rédaction\(images ? " ; « image » = une image par tâche ; « image3d » = image d'un objet seul destinée à devenir un modèle 3D" : ". Personne ici ne sait créer d'image : si le patron en veut une, dis-le dans message").
+            \(rapide ? "C'est une petite demande : une seule tâche si possible." : "Tranche le débat et découpe en tâches, le moins possible, \(Self.tachesMax) au maximum.") Dans message, annonce ta décision en 1 à 3 phrases.
+            genre : « fichiers » = code ou fichiers à créer ; « texte » = recherche, avis, rédaction\(images ? " ; « image » = une image par tâche ; « image3d » = image d'un objet seul destinée à devenir un modèle 3D. Si le patron veut un fond transparent, écris « fond transparent » dans la consigne de l'image : l'app retire le fond toute seule" : ". Personne ici ne sait créer d'image : si le patron en veut une, dis-le dans message").
             Qui peut faire quoi :
             \(qui)
             Choisis chaque responsable d'après son rôle. Donne aux petits modèles locaux seulement des tâches courtes. consigne = tout ce qu'il faut savoir, car celui qui la reçoit ne lit pas le salon ; il reçoit par contre les fichiers donnés par le patron, cite-les par leur nom. depend = numéros (à partir de 0) des tâches précédentes nécessaires. style = fiche de style visuelle courte s'il y a des images, sinon vide. Ne crée pas de tâche de relecture ni de bilan : c'est automatique.
@@ -394,6 +415,10 @@ public final class Moteur: ObservableObject {
 
         try await executer(lot.map(\.id), id)
 
+        // Petite demande réussie : le résultat est déjà dans le salon, un bilan n'apprendrait rien.
+        if rapide, lot.count == 1, let t = tache(id, lot[0].id), t.etat.debloque {
+            prevenir(id, t.etat == .aValider ? "1 image à valider" : "L'équipe a fini", t.titre); return
+        }
         let faites = lot.compactMap { tache(id, $0.id) }.map { "- \($0.titre) (\($0.responsable.nom)) : \($0.etat.titre). \($0.resultat.coupe(500))\($0.fichier.map { " Fichier : \($0)" } ?? "")" }.joined(separator: "\n")
         let bilan = try await demander(Texte.self, chef, id, motif: "Bilan",
             prompt: salon(id, 4) + "\n\nRésultats réels :\n\(faites)\n\nFichiers dans le dossier : \(fichiers(id).joined(separator: ", "))\n\nLivre le résultat au patron en quelques phrases : ce qui est prêt, où, ce qui a échoué ou n'a pas été vérifié (le code n'a été exécuté que si un test est mentionné), et ce qu'il doit valider.",
@@ -662,13 +687,14 @@ public final class Moteur: ObservableObject {
 
     private func dessiner(_ tid: UUID, _ id: UUID) async throws {
         guard let t = tache(id, tid), let p = projet(id) else { return }
-        let peintre = try responsable(t, id), e = equipe(id)
+        let peintre = try responsable(t, id), e = equipe(id), clair = veutTransparent(t, id), uni = clair ? Self.fondUni : ""
         guard peintre.sait(.images) else { throw Erreur.appel("\(peintre.nom) ne sait pas créer d'image.") }
         if t.direct == true {
             let vers = URL(fileURLWithPath: p.dossier).appendingPathComponent("assets/\(slug(t.titre))-\(t.id.uuidString.prefix(4))-v\(t.essais + 1).png")
-            let r = try await appel(peintre, id, motif: "Image", travail: "Image : \(t.titre)") { [ia, j = pieces(id, pour: peintre)] in try await ia.image(t.consigne, vers: vers, membre: peintre, discussion: p.gemini, pieces: j) }
+            let r = try await appel(peintre, id, motif: "Image", travail: "Image : \(t.titre)") { [ia, j = pieces(id, pour: peintre)] in try await ia.image(t.consigne + uni, vers: vers, membre: peintre, discussion: p.gemini, pieces: j) }
             modifierTache(id, tid) { $0.essais += 1; $0.fichier = r.texte; $0.resultat = "Image créée."; $0.etat = .aValider; $0.fin = Date() }
             dire(id, peintre.carte, "Voilà « \(t.titre) ».", image: r.texte, tache: tid)
+            if clair { await detourer(tid, id) }
             return
         }
         guard let da = e.premier(.direction) ?? e.chef else { return }
@@ -676,14 +702,14 @@ public final class Moteur: ObservableObject {
         let depart = t.essais
         for n in 1...Self.essaisImage {
             let d = try await demander(Dessin.self, da, id, motif: "Prompt d'image", consigne: "\nTu diriges les images de l'équipe : tu écris les prompts pour Nano Banana.",
-                prompt: "Projet : \(p.nom)\nFiche de style : \(p.style.isEmpty ? "à toi de choisir" : p.style)\nImage voulue : \(t.titre)\n\(t.consigne)\n\(t.genre == .image3d ? "Elle servira à créer un modèle 3D : un seul objet entier, vue de trois quarts, fond blanc uni, lumière douce, sans ombre portée, sans texte.\n" : "")\(dernier.isEmpty ? "" : "Prompt précédent : \(dernier)\nDéfaut constaté : \(remarque)\n")Si le patron a donné des images de référence, \(peintre.nom) les a aussi : dis dans le prompt laquelle suivre, par son nom, et ce qu'il faut en garder.\nprompt = un seul paragraphe précis (sujet, composition, style, couleurs, lumière, fond). message = une phrase en français pour le salon ; \(peintre.nom) lance l'image juste après, inutile de le demander.",
+                prompt: "Projet : \(p.nom)\nFiche de style : \(p.style.isEmpty ? "à toi de choisir" : p.style)\nImage voulue : \(t.titre)\n\(t.consigne)\n\(t.genre == .image3d ? "Elle servira à créer un modèle 3D : un seul objet entier, vue de trois quarts, fond blanc uni, lumière douce, sans ombre portée, sans texte.\n" : "")\(dernier.isEmpty ? "" : "Prompt précédent : \(dernier)\nDéfaut constaté : \(remarque)\n")\(clair ? "L'app retirera le fond après coup.\(uni) Écris-le ainsi dans le prompt, sans le mot transparent.\n" : "")Si le patron a donné des images de référence, \(peintre.nom) les a aussi : dis dans le prompt laquelle suivre, par son nom, et ce qu'il faut en garder.\nprompt = un seul paragraphe précis (sujet, composition, style, couleurs, lumière, fond). message = une phrase en français pour le salon ; \(peintre.nom) lance l'image juste après, inutile de le demander.",
                 schema: #"{"type":"object","properties":{"message":{"type":"string"},"prompt":{"type":"string"}},"required":["message","prompt"]}"#)
             dernier = d.prompt
             dire(id, da.carte, d.message + "\n\n*Prompt :* " + d.prompt, tache: tid)
             // Première demande, ou IA sans mémoire : elle doit savoir pour quel projet elle dessine.
             let contexte = peintre.ia == .antigravity || projet(id)?.gemini == nil ? "Contexte du projet « \(p.nom) » : \(p.messages.first { $0.auteur == .moi }?.texte.coupe(600) ?? ""). \(p.style) Image demandée : " : ""
             let vers = URL(fileURLWithPath: p.dossier).appendingPathComponent("assets/\(slug(t.titre))-\(t.id.uuidString.prefix(4))-v\(depart + n).png")
-            let r = try await appel(peintre, id, motif: "Image", travail: "Image : \(t.titre)") { [ia, g = projet(id)?.gemini, j = pieces(id, pour: peintre)] in try await ia.image(contexte + d.prompt, vers: vers, membre: peintre, discussion: g, pieces: j) }
+            let r = try await appel(peintre, id, motif: "Image", travail: "Image : \(t.titre)") { [ia, g = projet(id)?.gemini, j = pieces(id, pour: peintre)] in try await ia.image(contexte + d.prompt + uni, vers: vers, membre: peintre, discussion: g, pieces: j) }
             modifierTache(id, tid) { $0.essais = depart + n; $0.fichier = r.texte; $0.resultat = "Image créée." }
             dire(id, peintre.carte, "Voilà « \(t.titre) »" + (n > 1 ? ", version \(n)." : "."), image: r.texte, tache: tid)
             if n == Self.essaisImage { dire(id, da.carte, "J'ai atteint la limite d'essais, je te laisse juger.", tache: tid); break }
@@ -691,7 +717,7 @@ public final class Moteur: ObservableObject {
             let a: Avis
             do {
                 a = try await demander(Avis.self, da, id, motif: "Contrôle d'image",
-                    prompt: "Cette image correspond-elle à la demande ? \(t.titre) : \(t.consigne)\nok=false seulement si l'image est inutilisable : mauvais sujet, objet coupé, texte parasite, déformation flagrante. Un écart de détail avec la consigne reste ok=true, signale-le simplement : le patron juge ensuite. remarque = le défaut en une phrase, ou ce qui est réussi si ok.",
+                    prompt: "Cette image correspond-elle à la demande ? \(t.titre) : \(t.consigne)\nok=false seulement si l'image est inutilisable : mauvais sujet, objet coupé, texte parasite, déformation flagrante.\(clair ? " Le fond uni est voulu : l'app le retire juste après, n'en parle pas." : "") Un écart de détail avec la consigne reste ok=true, signale-le simplement : le patron juge ensuite. remarque = le défaut en une phrase, ou ce qui est réussi si ok.",
                     schema: #"{"type":"object","properties":{"ok":{"type":"boolean"},"remarque":{"type":"string"}},"required":["ok","remarque"]}"#, image: URL(fileURLWithPath: r.texte))
             } catch let e where !(e is CancellationError) {
                 if case Erreur.plafond = e { throw e }
@@ -702,6 +728,7 @@ public final class Moteur: ObservableObject {
             remarque = a.remarque
             modifierTache(id, tid) { $0.etat = .enCours }
         }
+        if clair { await detourer(tid, id) }
         modifierTache(id, tid) { $0.etat = .aValider; $0.fin = Date() }
     }
 }

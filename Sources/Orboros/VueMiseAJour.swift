@@ -22,7 +22,7 @@ final class Majeur: ObservableObject {
         depart = maj.empreinte
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.fermeture() } }
     }
-    /// Au lancement, puis toutes les six heures. Rien hors d'une vraie app (essais, captures).
+    /// Au lancement, puis toutes les heures. Rien hors d'une vraie app (essais, captures).
     func surveiller() async {
         guard !lancee, Bundle.main.bundleURL.pathExtension == "app" else { return }
         lancee = true
@@ -30,7 +30,7 @@ final class Majeur: ObservableObject {
         if let e = UserDefaults.standard.string(forKey: "echecMiseAJour") { UserDefaults.standard.removeObject(forKey: "echecMiseAJour"); etat = .souci(e); return }
         while !Task.isCancelled, etat != .remplacee {
             await chercher(discret: true)
-            try? await Task.sleep(for: .seconds(6 * 3600))
+            try? await Task.sleep(for: .seconds(3600))
         }
     }
     /// Une version construite ou copiée sur ce Mac : elle est déjà en place, il suffit de redémarrer.
@@ -45,7 +45,7 @@ final class Majeur: ObservableObject {
         let avant = etat
         if !discret { etat = .cherche }
         do {
-            let p = try await maj.chercher()
+            let p = try await maj.chercher(deja: prete?.version)
             if etat == .remplacee { p.map(MiseAJour.jeter); return }
             if let p {
                 if let x = prete { MiseAJour.jeter(x) }

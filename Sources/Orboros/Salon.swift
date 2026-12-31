@@ -75,7 +75,7 @@ struct Salon: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         if p.messages.isEmpty { vide }
-                        ForEach(p.messages) { x in Ligne(message: x, dossier: p.dossier, tache: validation(x), occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }, montrer: montrer) }
+                        ForEach(p.messages) { x in Ligne(message: x, dossier: p.dossier, tache: validation(x), occupe: marche, valider: { m.valider($0.id, id) }, refaire: { aRefaire = $0 }, troisD: { m.passerEn3D($0.id, id) }, transparente: { m.rendreTransparente($0.id, id) }, montrer: montrer) }
                         ForEach(m.equipe(id).membres.filter { m.activite($0.id, id).actif }) { a in EnTrain(membre: a, activite: m.activite(a.id, id), pause: pause) }
                         ForEach(m.accords.filter { $0.projet == id }) { a in CarteAccord(accord: a) { m.repondre(a.id, $0, toujours: $1) }.padding(.leading, 48) }
                         Color.clear.frame(height: 1).id("bas")
@@ -157,7 +157,7 @@ struct Ligne: View {
     let dossier: String
     let tache: Tache?
     let occupe: Bool
-    var valider: (Tache) -> Void, refaire: (Tache) -> Void, troisD: (Tache) -> Void, montrer: (String) -> Void
+    var valider: (Tache) -> Void, refaire: (Tache) -> Void, troisD: (Tache) -> Void, transparente: (Tache) -> Void, montrer: (String) -> Void
     @State private var prompt = false
 
     var body: some View {
@@ -203,11 +203,22 @@ struct Ligne: View {
             if t.etat == .aValider { Button { valider(t) } label: { Label("Valider", systemImage: "checkmark.circle.fill") }.buttonStyle(Touche(couleur: teinte(0x1E7F53, 0x26895A))) }
             else if t.etat == .finie { Label("Validée", systemImage: "checkmark.circle.fill").fontWeight(.semibold).foregroundStyle(Teinte.vert.couleur) }
             Button { refaire(t) } label: { Label("Refaire", systemImage: "arrow.clockwise") }.buttonStyle(Touche(couleur: teinte(0xC4502F, 0xC9523A))).disabled(occupe)
+            if let f = t.fichier, !Detourage.estTransparente(f) { Button { transparente(t) } label: { Label("Fond transparent", systemImage: "square.dashed") }.buttonStyle(Touche(couleur: teinte(0x5B4BC4, 0x6656CF))).disabled(occupe).help("Retire le fond sur ton Mac, sans utiliser de tokens") }
             if t.genre == .image3d && t.etat == .finie { Button { troisD(t) } label: { Label("Créer en 3D dans Roblox Studio", systemImage: "cube.fill") }.buttonStyle(Touche(couleur: teinte(0x1F63DB, 0x2A6BDB))).disabled(occupe) }
         }
     }
     static func riche(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+}
+
+/// Le fond habituel derrière une image transparente.
+struct Damier: View {
+    var body: some View {
+        Canvas { c, t in
+            c.fill(Path(CGRect(origin: .zero, size: t)), with: .color(Color(white: 0.96)))
+            for y in 0...Int(t.height / 12) { for x in 0...Int(t.width / 12) where (x + y) % 2 == 0 { c.fill(Path(CGRect(x: x * 12, y: y * 12, width: 12, height: 12)), with: .color(Color(white: 0.84))) } }
+        }.accessibilityHidden(true)
     }
 }
 
@@ -219,7 +230,7 @@ struct Vignette: View {
     var body: some View {
         Group {
             if let image {
-                Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10)).frame(maxWidth: 520, maxHeight: hauteur, alignment: .leading)
+                Image(nsImage: image).resizable().scaledToFit().background { if Detourage.estTransparente(chemin) { Damier() } }.clipShape(RoundedRectangle(cornerRadius: 10)).frame(maxWidth: 520, maxHeight: hauteur, alignment: .leading)
                     .onTapGesture { NSWorkspace.shared.open(URL(fileURLWithPath: chemin)) }.help("Ouvrir l'image")
                     .accessibilityLabel(legende)
             } else { Label("Image introuvable", systemImage: "photo").foregroundStyle(.secondary) }

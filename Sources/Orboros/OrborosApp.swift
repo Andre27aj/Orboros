@@ -171,6 +171,9 @@ struct VueReglages: View {
             Section("Projets") {
                 LabeledContent("Dossier des nouveaux projets") { HStack { Text(m.reglages.dossierProjets).lineLimit(1).truncationMode(.middle); Button("Choisir…", action: choisir) } }
             }
+            Section {
+                Toggle("Aller vite pour les petites demandes", isOn: $m.reglages.modeRapide)
+            } header: { Text("Travail") } footer: { Text("Une image ou un texte court se fait sans débat ni bilan. Les vrais projets passent toujours par toute l'équipe.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
             Section("Code") {
                 Toggle("Proposer de tester le code produit", isOn: $m.reglages.proposerTests)
             }

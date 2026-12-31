@@ -13,6 +13,7 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
     var piecesImage: [[String]] = []
     var geste = #"{"message":"salut","action":"repondre"}"#, retenir = "[]"
     var geminiEnPanne = false, lent = false
+    var dessin: Data?, prompts: [String] = []
     func note(_ s: String) { v.withLock { journal.append(s) } }
     var fichiers = #"[{"chemin":"src/a.js","contenu":"1"},{"chemin":"../dehors.txt","contenu":"x"}]"#
     var demandes: [Demande] = []
@@ -40,6 +41,8 @@ final class FausseIA: Fournisseur, @unchecked Sendable {
     }
     func image(_ prompt: String, vers: URL, membre: Membre, discussion: String?, pieces: [URL]) async throws -> Reponse {
         discussions.append(discussion); piecesImage.append(pieces.map(\.lastPathComponent))
+        prompts.append(prompt)
+        if let dessin { try FileManager.default.createDirectory(at: vers.deletingLastPathComponent(), withIntermediateDirectories: true); try dessin.write(to: vers) }
         note("image"); var u = Usage(membre.carte, modele: "nb"); u.image = true
         return Reponse(texte: vers.path, usages: [u])
     }
@@ -200,6 +203,33 @@ final class MoteurTests: XCTestCase {
         let t = Date(); m.arreter(id); await m.attendreFin(id)
         XCTAssertLessThan(Date().timeIntervalSince(t), 2); XCTAssertTrue(m.enMarche.isEmpty); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "Travail arrêté.")
         ia.lent = false; ia.genre = "discussion"; await lancer(); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "idée")
+    }
+    func testModeRapide() async {
+        ia.genre = "rapide"; plan(t("A", "mistral", "texte")); await lancer()
+        XCTAssertEqual(ia.journal, ["tri", "plan", "Mistral", "avis:Claude"], "ni débat ni bilan"); XCTAssertEqual(prevenus.count, 1)
+        ia.journal = []; plan(t("B", "mistral", "texte"), t("C", "mistral", "texte")); await lancer()
+        XCTAssertEqual(ia.journal.last, "bilan", "plusieurs tâches : bilan quand même")
+        ia.demandes = []; m.reglages.modeRapide = false; ia.genre = "projet"; ia.journal = []; await lancer()
+        XCTAssertFalse(ia.demandes[0].schema!.contains("rapide")); XCTAssertTrue(ia.journal.contains("gemini"))
+    }
+    func testModeRapideEchecAvecBilan() async {
+        ia.genre = "rapide"; ia.geminiEnPanne = true; plan(t("A", "gemini", "texte")); await lancer()
+        XCTAssertEqual(ia.journal.last, "bilan", "un échec doit être expliqué")
+    }
+    func testFondTransparent() async throws {
+        ia.dessin = Dessins.rond(); plan(t("Potion", "gemini", "image")); await lancer("une potion, fond transparent")
+        var x = m.projet(id)!.taches[0]
+        XCTAssertTrue(x.fichier!.hasSuffix("-v1-transparent.png")); XCTAssertEqual(x.etat, .aValider)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: x.fichier!.replacingOccurrences(of: "-transparent", with: "")), "l'original reste")
+        XCTAssertTrue(ia.prompts[0].contains("couleur unie"))
+        await lancer("une potion, fond blanc"); x = m.projet(id)!.taches[1]
+        XCTAssertFalse(Detourage.estTransparente(x.fichier!)); XCTAssertFalse(ia.prompts[1].contains("couleur unie"))
+        m.rendreTransparente(x.id, id); await m.attendreFin(id); XCTAssertTrue(Detourage.estTransparente(m.projet(id)!.taches[1].fichier!))
+    }
+    func testFondImpossibleGardeLImage() async {
+        plan(t("Potion", "gemini", "image")); await lancer("une potion sans fond")
+        let x = m.projet(id)!.taches[0]; XCTAssertEqual(x.etat, .aValider); XCTAssertFalse(Detourage.estTransparente(x.fichier!))
+        XCTAssertTrue(m.projet(id)!.messages.contains { $0.texte.contains("n'a pas pu être retiré") })
     }
     func testMention() async throws {
         await lancer("@mistral résume ça, écris à a@claude.fr"); XCTAssertEqual(ia.journal, ["Mistral"], "lui seul, et l'adresse e-mail n'appelle personne")
@@ -472,5 +502,43 @@ final class ProcessusTests: XCTestCase {
         XCTAssertEqual(String(decoding: r.sortie, as: UTF8.self), "ok\n"); XCTAssertLessThan(Date().timeIntervalSince(t), 3)
         do { _ = try await Processus.lancer("sh", ["-c", "sleep 30"], entree: "", dossier: "/", delai: 0.5); XCTFail() } catch { XCTAssertTrue(error is Erreur) }
         let gros = try await Processus.lancer("sh", ["-c", "head -c 3000000 /dev/zero; echo e >&2"], entree: "", dossier: "/", delai: 20); XCTAssertEqual(gros.sortie.count, 3_000_000); XCTAssertEqual(gros.erreurs, "e\n")
+    }
+}
+
+enum Dessins {
+    /// Un rond violet cerné de noir, avec un reflet blanc, sur un fond uni ou un dégradé.
+    static func rond(fond: NSColor = .white, degrade: Bool = false, trou: Bool = true) -> Data {
+        let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 200, pixelsHigh: 200, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
+        fond.setFill(); NSRect(x: 0, y: 0, width: 200, height: 200).fill()
+        if degrade { NSGradient(starting: .black, ending: .white)!.draw(in: NSRect(x: 0, y: 0, width: 200, height: 200), angle: 90) }
+        NSColor.black.setFill(); NSBezierPath(ovalIn: NSRect(x: 40, y: 40, width: 120, height: 120)).fill()
+        NSColor.purple.setFill(); NSBezierPath(ovalIn: NSRect(x: 48, y: 48, width: 104, height: 104)).fill()
+        if trou { NSColor.white.setFill(); NSBezierPath(ovalIn: NSRect(x: 90, y: 90, width: 20, height: 20)).fill() }
+        NSGraphicsContext.restoreGraphicsState(); return r.representation(using: .png, properties: [:])!
+    }
+}
+
+final class DetourageTests: XCTestCase {
+    func testDemande() {
+        for s in ["Une épée, fond transparent", "logo en PNG transparent", "détoure l'image", "enlève le fond", "sans arrière-plan", "Fond bien transparent"] { XCTAssertTrue(Detourage.voulu(s), s) }
+        for s in ["un vase transparent", "fond blanc", "pas de fond transparent", "au fond de la mer", "un détour par Paris"] { XCTAssertFalse(Detourage.voulu(s), s) }
+    }
+    func testFondUni() async throws {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: d) }
+        for (n, f) in [("blanc", NSColor.white), ("vert", NSColor.green)] {
+            let u = d.appendingPathComponent("\(n).png"); try Dessins.rond(fond: f).write(to: u)
+            let r = NSBitmapImageRep(data: try Data(contentsOf: try await Detourage.detourer(u)))!
+            XCTAssertEqual(r.pixelsWide, 200); XCTAssertEqual(r.colorAt(x: 2, y: 2)!.alphaComponent, 0); XCTAssertEqual(r.colorAt(x: 100, y: 60)!.alphaComponent, 1)
+            let reflet = r.colorAt(x: 100, y: 100)!; XCTAssertEqual(reflet.alphaComponent, 1, "le reflet blanc reste"); XCTAssertGreaterThan(reflet.redComponent, 0.95)
+            var doux = 0
+            for y in 0..<200 { for x in 0..<200 { let c = r.colorAt(x: x, y: y)!; if c.alphaComponent > 0.1 && c.alphaComponent < 0.9 { doux += 1; XCTAssertLessThan(max(c.redComponent, c.greenComponent, c.blueComponent), 0.35, "liseré du fond en \(x),\(y)") } } }
+            XCTAssertGreaterThan(doux, 50, "bords lissés")
+            do { _ = try await Detourage.detourer(d.appendingPathComponent("\(n)-transparent.png")); XCTFail() } catch { XCTAssertTrue(error.localizedDescription.contains("déjà")) }
+        }
+    }
+    func testDegradeNEstPasUni() throws {
+        let i = NSBitmapImageRep(data: Dessins.rond(degrade: true))!.cgImage!; XCTAssertNil(try Detourage.fondUni(i))
     }
 }

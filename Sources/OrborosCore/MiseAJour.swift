@@ -39,13 +39,14 @@ public struct MiseAJour: Sendable {
     }
 
     /// nil si l'app est à jour. Rien n'est ouvert ni installé avant que la signature soit vérifiée.
-    public func chercher() async throws -> Prete? {
+    /// deja : la version déjà téléchargée, inutile de la reprendre à chaque vérification.
+    public func chercher(deja: String? = nil) async throws -> Prete? {
         guard let ici = Self.info(app) else { throw Erreur.appel("Version actuelle illisible.") }
         var q = URLRequest(url: source, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         q.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let v = try JSONDecoder().decode(Version.self, from: try await Self.lire(q))
         let numero = v.tag_name.hasPrefix("v") ? String(v.tag_name.dropFirst()) : v.tag_name
-        guard Self.plusRecente(numero, que: ici.version) else { return nil }
+        guard Self.plusRecente(numero, que: ici.version), numero != deja else { return nil }
         if let o = obstacle { throw Erreur.appel("La version \(numero) est sortie. " + o) }
         guard let zip = v.assets.first(where: { $0.name == "Orboros.zip" }), let sig = v.assets.first(where: { $0.name == "Orboros.zip.sig" }) else { throw Erreur.appel("La version \(numero) n'est pas encore complète. Réessaie plus tard.") }
 
