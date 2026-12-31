@@ -94,3 +94,7 @@ Le déroulé est dans `Sources/OrborosCore/Moteur.swift`, les équipes dans `Equ
 Données : `~/Library/Application Support/Orboros`. Projets : `~/Orboros`, à changer dans les Réglages.
 
 Les logos des IA appartiennent à leurs propriétaires. Ce projet n'est affilié à aucun d'eux.
+
+## Licence
+
+© 2026 André Albuquerque Joaquim. Code visible, tous droits réservés. L'app est gratuite à utiliser.

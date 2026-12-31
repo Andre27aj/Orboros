@@ -94,3 +94,7 @@ The workflow is in `Sources/OrborosCore/Moteur.swift`, the teams in `Equipes.swi
 Data: `~/Library/Application Support/Orboros`. Projects: `~/Orboros`, which you can change in the settings.
 
 AI logos belong to their owners. This project is not affiliated with any of them.
+
+## License
+
+© 2026 André Albuquerque Joaquim. Source visible, all rights reserved. The app is free to use.
