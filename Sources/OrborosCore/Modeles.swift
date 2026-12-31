@@ -69,6 +69,10 @@ public struct Projet: Codable, Identifiable, Equatable, Sendable {
     public var taches: [Tache] = []
     /// Son équipe. Si elle a été supprimée, la première de la liste prend le relais.
     public var equipe: UUID?
+    /// L'équipe adaptée à ce salon seulement. nil tant que rien n'y a été changé.
+    public var surMesure: Equipe?
+    /// Membres au repos dans ce salon.
+    public var repos: Set<UUID>?
     public init(nom: String, dossier: String, equipe: UUID? = nil) { self.nom = nom; self.dossier = dossier; self.equipe = equipe }
 }
 

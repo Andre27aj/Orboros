@@ -165,6 +165,37 @@ final class MoteurTests: XCTestCase {
         XCTAssertEqual(ia.demandes.last!.pieces.map(\.lastPathComponent), ["notes.txt", "notes-2.txt"])
         XCTAssertEqual(m.pieces(id, pour: m.equipe(id).membres[2]).map(\.lastPathComponent), ["notes-2.txt"], "Gemini ne reçoit que le nouveau")
     }
+    func testRenommer() {
+        let d = m.projet(id)!.dossier
+        m.renommer(id, "  Café\nLune "); XCTAssertEqual(m.projet(id)!.nom, "Café Lune"); XCTAssertEqual(m.projet(id)!.dossier, d)
+        m.renommer(id, "   "); XCTAssertEqual(m.projet(id)!.nom, "Café Lune"); XCTAssertEqual(m.stock.charger()[0].nom, "Café Lune")
+    }
+    func testIAChoisieDansUnSalon() async throws {
+        let autre = try m.creer("Autre"), avant = m.equipes
+        var x = m.equipe(id).membres[3]; let vieux = x
+        x.ia = .claude; x.modele = "haiku"; x.accorder(depuis: vieux); m.regler(x, id)
+        XCTAssertEqual(m.equipe(id).membres[3].nom, "Claude 2"); XCTAssertFalse(m.equipe(id).membres[3].role.contains("privées"))
+        XCTAssertEqual(m.equipes, avant); XCTAssertEqual(m.equipe(autre).membres[3].ia, .ollama)
+        m.reposer(m.equipe(id).membres[2].id, true, id)
+        ia.plan = #"{"message":"ok","taches":[]}"#; await lancer()
+        XCTAssertFalse(ia.journal.contains("gemini"), "au repos, il ne donne pas son avis")
+        XCTAssertEqual(m.equipeComplete(id).membres.count, 4)
+        XCTAssertEqual(m.stock.charger().first { $0.id == id }?.surMesure, m.projet(id)!.surMesure)
+        m.revenirEquipe(id); XCTAssertEqual(m.equipe(id), avant[0])
+    }
+    func testIlResteToujoursQuelquUn() {
+        for x in m.equipeComplete(id).membres { m.reposer(x.id, true, id) }
+        XCTAssertEqual(m.equipe(id).membres.count, 1); XCTAssertNotNil(m.equipe(id).chef)
+        m.retirer(m.equipe(id).membres[0].id, id); XCTAssertEqual(m.equipe(id).membres.count, 1)
+        XCTAssertNotNil(m.inviter(Membre(nom: "Claude", role: "", ia: .claude, teinte: .gris, talents: [.texte]), id)); XCTAssertEqual(m.equipe(id).membres.last!.nom, "Claude 2")
+    }
+    func testInterrompre() async throws {
+        ia.lent = true; try m.envoyer("go", id); try await Task.sleep(for: .milliseconds(200))
+        let e = m.equipeComplete(id); m.retirer(e.membres[1].id, id); XCTAssertEqual(m.equipeComplete(id), e, "pas de changement pendant le travail")
+        let t = Date(); m.arreter(id); await m.attendreFin(id)
+        XCTAssertLessThan(Date().timeIntervalSince(t), 2); XCTAssertTrue(m.enMarche.isEmpty); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "Travail arrêté.")
+        ia.lent = false; ia.genre = "discussion"; await lancer(); XCTAssertEqual(m.projet(id)!.messages.last!.texte, "idée")
+    }
     func testFichierRefuseNEnvoieRien() {
         XCTAssertThrowsError(try m.envoyer("go", id, fichiers: [fichier("a.txt"), tmp]))
         XCTAssertThrowsError(try m.envoyer("go", id, fichiers: [tmp.appendingPathComponent("absent.txt")]))

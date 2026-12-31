@@ -3,7 +3,7 @@ import Foundation
 import OrborosCore
 // Essais réels, hors de l'app et de ses vrais salons.
 let a = CommandLine.arguments
-guard a.count > 2 else { print("essai gemini|local|image|onglets|projet|equipe-locale|equipe-dev \"texte\" [fichiers…]"); exit(2) }
+guard a.count > 2 else { print("essai gemini|local|image|onglets|projet|interrompre|equipe-locale|equipe-dev \"texte\" [fichiers…]"); exit(2) }
 let base = FileManager.default.temporaryDirectory.appendingPathComponent("equipe-essai-\(UUID().uuidString.prefix(6))")
 let ia = VraiesIA()
 do {
@@ -31,7 +31,12 @@ do {
         await MainActor.run { m.equipes = [e] }
         print("équipe :", e.membres.map { "\($0.nom) = \($0.ia.rawValue) \($0.modele)" })
         let id = try await m.creer("Essai")
-        try await m.envoyer(a[2], id, fichiers: a.dropFirst(3).map { URL(fileURLWithPath: $0) }); await m.attendreFin(id)
+        try await m.envoyer(a[2], id, fichiers: a.dropFirst(3).map { URL(fileURLWithPath: $0) })
+        if a[1] == "interrompre" {
+            try await Task.sleep(for: .seconds(3)); let t = Date()
+            await m.arreter(id); await m.attendreFin(id); print("arrêté en", Date().timeIntervalSince(t), "s")
+        }
+        await m.attendreFin(id)
         let p = await m.projet(id)!
         for x in p.messages { print("[\(x.nomAuteur)] \(x.texte.coupe(500))\n") }
         for t in p.taches { print(t.etat.rawValue, t.responsable.nom, t.genre.rawValue, t.titre, t.fichier ?? "") }

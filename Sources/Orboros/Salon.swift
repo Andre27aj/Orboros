@@ -33,8 +33,8 @@ struct Salon: View {
         .toolbar {
             if marche {
                 Button { m.pause(id) } label: { Label(pause ? "Reprendre" : "Pause", systemImage: pause ? "play.fill" : "pause.fill") }.help(pause ? "Reprendre" : "Mettre en pause après l'étape en cours")
-                Button { m.arreter(id) } label: { Label("Arrêter", systemImage: "stop.fill") }.help("Tout arrêter maintenant")
             }
+            Button { NotificationCenter.default.post(name: .renommerSalon, object: id) } label: { Label("Renommer", systemImage: "pencil") }.help("Renommer le salon")
             Button { NSWorkspace.shared.open(URL(fileURLWithPath: p.dossier)) } label: { Label("Dossier", systemImage: "folder") }.help("Ouvrir le dossier du projet")
             Button { panneau.toggle() } label: { Label("Console", systemImage: "slider.vertical.3") }.help("Afficher ou masquer la console")
         }
@@ -97,6 +97,10 @@ struct Salon: View {
                     .onSubmit(envoyer).padding(.horizontal, 14).padding(.vertical, 11)
                     .background(Console.creux, in: RoundedRectangle(cornerRadius: 9))
                     .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(saisie ? Teinte.bleu.couleur : Console.trait, lineWidth: saisie ? 1.5 : 1) }
+                if marche {
+                    Button { m.arreter(id) } label: { Label("Interrompre", systemImage: "stop.fill") }.buttonStyle(Touche(couleur: teinte(0xC0281F, 0xC93A30)))
+                        .keyboardShortcut(".", modifiers: .command).help("Tout arrêter maintenant (⌘.)")
+                }
                 Button("Envoyer", action: envoyer).buttonStyle(Touche(couleur: Teinte.bleu.couleur)).disabled(vierge)
             }.padding(16)
         }.frame(minWidth: 380)
@@ -223,23 +227,36 @@ struct EnTrain: View {
 
 struct Panneau: View {
     @EnvironmentObject var m: Moteur
+    @EnvironmentObject var cat: Catalogue
     let id: UUID
+    @State private var ouvert: UUID?
     var body: some View {
         let taches = m.projet(id)?.taches ?? []
         let conso = Dictionary(grouping: m.usages.filter { $0.projet == id }, by: \.qui.id).mapValues { $0.reduce(0) { $0 + $1.total } }
-        let e = m.equipe(id), l = e.membres
+        let e = m.equipeComplete(id), l = e.membres, chef = m.equipe(id).chef?.id, marche = m.enMarche.contains(id)
         // Le pilotage de Chrome est à part : ici, chaque jauge montre le travail du membre lui-même.
         let total = max(1, l.reduce(0) { $0 + (conso[$1.id] ?? 0) })
         let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: l.count <= 4 ? max(1, l.count) : l.count <= 6 ? 3 : 4)
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Picker("Équipe", selection: .init(get: { e.id }, set: { m.changerEquipe($0, id) })) { ForEach(m.equipes) { Text($0.nom).tag($0.id) } }
+                Picker("Équipe", selection: .init(get: { e.id }, set: { m.changerEquipe($0, id) })) {
+                    ForEach(m.equipes) { Text($0.nom).tag($0.id) }
+                    if !m.equipes.contains(where: { $0.id == e.id }) { Text(e.nom).tag(e.id) }
+                }
                     .disabled(m.enMarche.contains(id)).help(m.enMarche.contains(id) ? "Attends la fin du travail pour changer d'équipe" : "L'équipe de ce salon")
                 LazyVGrid(columns: cols, spacing: 8) {
                     ForEach(l) { a in
-                        Tranche(membre: a, chef: a.id == e.chef?.id, activite: m.activite(a.id, id), tokens: conso[a.id] ?? 0, part: Double(conso[a.id] ?? 0) / Double(total), pause: m.enPause.contains(id), hauteur: l.count > 4 ? 96 : 190)
+                        Button { ouvert = a.id } label: { Tranche(membre: a, chef: a.id == chef, activite: m.activite(a.id, id), tokens: conso[a.id] ?? 0, part: Double(conso[a.id] ?? 0) / Double(total), pause: m.enPause.contains(id), hauteur: l.count > 4 ? 96 : 190, repos: m.auRepos(a.id, id), souci: cat.souci(a, m.reglages.services)) }
+                            .buttonStyle(.plain)
+                            .popover(isPresented: .init(get: { ouvert == a.id }, set: { if !$0, ouvert == a.id { ouvert = nil } }), arrowEdge: .leading) { ReglageMembre(id: id, membre: a.id).environmentObject(m).environmentObject(cat) }
                     }
                 }
+                HStack {
+                    Button(action: inviter) { Label("Ajouter une IA", systemImage: "plus") }.disabled(marche || l.count >= Equipe.membresMax)
+                    Spacer()
+                    if m.projet(id)?.surMesure != nil || m.projet(id)?.repos != nil { Button("Revenir à l'équipe d'origine") { ouvert = nil; m.revenirEquipe(id) }.buttonStyle(.link).disabled(marche).help("Annule les changements faits dans ce salon") }
+                }
+                Text(marche ? "Interromps ou attends la fin pour changer les IA." : "Clique sur un membre pour changer son IA dans ce salon.").font(.system(size: 11)).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack { Text("Tâches").font(.system(size: 14, weight: .semibold)); Spacer()
                         if !taches.isEmpty { Text("\(taches.filter { $0.etat == .finie }.count) sur \(taches.count)").monospacedDigit().foregroundStyle(.secondary) } }
@@ -248,6 +265,11 @@ struct Panneau: View {
                 }
             }.padding(16)
         }.background(Console.rail)
+    }
+    private func inviter() {
+        var x = Membre(nom: "Claude", role: "Tu aides l'équipe selon tes forces.", ia: .claude, modele: "sonnet", teinte: .gris, talents: [.texte, .avis])
+        if !cat.claude, let l = Equipe.modeleLocal(cat.ollama ?? []) { x.ia = .ollama; x.modele = l; x.nom = Membre.nomIA(.ollama, l) }
+        ouvert = m.inviter(x, id)
     }
     private func ligne(_ t: Tache) -> some View {
         HStack(alignment: .top, spacing: 10) {
@@ -262,6 +284,32 @@ struct Panneau: View {
         }
         .contentShape(Rectangle()).help(t.resultat.coupe(400))
         .contextMenu { if let f = t.fichier { Button("Montrer le fichier") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: f)]) } } }
+    }
+}
+
+/// Les réglages d'un membre pour ce salon seulement.
+struct ReglageMembre: View {
+    @EnvironmentObject var m: Moteur
+    @EnvironmentObject var cat: Catalogue
+    let id: UUID, membre: UUID
+    var body: some View {
+        if let x = m.equipeComplete(id).membre(membre) {
+            let marche = m.enMarche.contains(id), chef = m.equipe(id).chef?.id == membre, seul = m.equipe(id).membres.allSatisfy { $0.id == membre }
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) { Logo(carte: x.carte, taille: 26); Text(x.nom).font(.system(size: 16, weight: .semibold)); if chef { Couronne() } }
+                if let s = cat.souci(x, m.reglages.services) { Label(s, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(EtatTache.echec.couleur) }
+                Toggle("Participe à ce salon", isOn: .init(get: { !m.auRepos(membre, id) }, set: { m.reposer(membre, !$0, id) })).toggleStyle(.switch).disabled(seul).help(seul ? "Il faut garder au moins un membre" : "")
+                ChoixIA(membre: .init(get: { m.equipeComplete(id).membre(membre) ?? x }, set: { m.regler($0, id) }))
+                Toggle("Peut créer des images", isOn: .init(get: { x.sait(.images) }, set: { on in var n = x; if on { n.talents.insert(.images) } else { n.talents.remove(.images) }; m.regler(n, id) }))
+                    .toggleStyle(.switch).disabled(x.ia != .gemini).help(x.ia == .gemini ? "" : "Seulement Gemini dans Chrome")
+                HStack {
+                    Button("Nommer chef") { m.nommerChef(membre, id) }.disabled(chef)
+                    Spacer()
+                    Button("Retirer du salon", role: .destructive) { m.retirer(membre, id) }.disabled(seul)
+                }
+                Text("Ces choix ne changent que ce salon. Le rôle et le reste se règlent dans Équipes.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.padding(18).frame(width: 320).disabled(marche)
+        }
     }
 }
 

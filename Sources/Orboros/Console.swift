@@ -102,13 +102,17 @@ struct Touche: ButtonStyle {
 
 /// La signature de l'app : une tranche par IA.
 struct Tranche: View {
-    var membre: Membre, chef = false, activite: Activite, tokens: Int, part: Double, pause: Bool, hauteur: CGFloat = 190
+    var membre: Membre, chef = false, activite: Activite, tokens: Int, part: Double, pause: Bool, hauteur: CGFloat = 190, repos = false, souci: String?
     var body: some View {
         VStack(spacing: 0) {
             membre.teinte.couleur.frame(height: 6)
             VStack(spacing: 8) {
                 Logo(carte: membre.carte, taille: 34).padding(.top, 14)
                 Text(membre.nom).font(.system(size: 13, weight: .semibold)).foregroundStyle(membre.teinte.couleur).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8).frame(height: 32).padding(.horizontal, 4)
+                HStack(spacing: 3) {
+                    if souci != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(EtatTache.echec.couleur) }
+                    Text(membre.nomModele).lineLimit(1).truncationMode(.middle)
+                }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 5)
                 TimelineView(.periodic(from: .now, by: 1)) { c in
                     VStack(spacing: 5) {
                         Voyant(couleur: membre.teinte.couleur, allume: activite.actif && !pause)
@@ -123,9 +127,11 @@ struct Tranche: View {
         .background(membre.teinte.surface).clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(membre.teinte.couleur.opacity(activite.actif ? 1 : 0.45), lineWidth: 1.5) }
         .overlay(alignment: .topTrailing) { if chef { Couronne().padding(.top, 11).padding(.trailing, 6) } }
-        .help(aide).accessibilityElement(children: .ignore).accessibilityLabel("\(membre.nom), \(etat), \(court(tokens)) tokens")
+        .opacity(repos ? 0.45 : 1)
+        .help(souci ?? aide).accessibilityElement(children: .ignore).accessibilityLabel("\(membre.nom), \(membre.nomModele), \(etat), \(court(tokens)) tokens")
     }
     private var etat: String {
+        if repos { return "Au repos" }
         if pause && activite.actif { return "En pause" }
         switch activite { case .attend: return "Attend"; case .reflechit: return "Réfléchit"; case .travaille: return "Travaille" }
     }

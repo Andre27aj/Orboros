@@ -45,12 +45,57 @@ public final class Moteur: ObservableObject {
     public func projet(_ id: UUID?) -> Projet? { projets.first { $0.id == id } }
     public func activite(_ membre: UUID, _ p: UUID) -> Activite { activites[p]?[membre] ?? .attend }
     public func equipe(_ p: UUID) -> Equipe {
-        let voulue = projet(p)?.equipe
-        return equipes.first { $0.id == voulue } ?? equipes.first ?? .polyvalente()
+        var e = equipeComplete(p)
+        let repos = projet(p)?.repos ?? []
+        let actifs = e.membres.filter { !repos.contains($0.id) }
+        if !actifs.isEmpty { e.membres = actifs }
+        return e
     }
+    /// Avec les membres au repos.
+    public func equipeComplete(_ p: UUID) -> Equipe {
+        let x = projet(p)
+        return x?.surMesure ?? equipes.first { $0.id == x?.equipe } ?? equipes.first ?? .polyvalente()
+    }
+    public func auRepos(_ membre: UUID, _ p: UUID) -> Bool { !equipe(p).membres.contains { $0.id == membre } }
+
+    // MARK: Réglages propres à un salon
+
+    public func renommer(_ p: UUID, _ nom: String) {
+        let n = nom.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        if !n.isEmpty { modifier(p) { $0.nom = n } }
+    }
+    /// Change l'équipe de ce salon, sans toucher aux autres. Refusé pendant le travail.
+    private func adapter(_ p: UUID, _ f: (inout Equipe) -> Void) {
+        guard !enMarche.contains(p) else { return }
+        var e = equipeComplete(p); let avant = e
+        f(&e)
+        if e != avant { modifier(p) { $0.surMesure = e } }
+    }
+    public func regler(_ m: Membre, _ p: UUID) {
+        adapter(p) { e in
+            guard let i = e.membres.firstIndex(where: { $0.id == m.id }) else { return }
+            var m = m; m.nom = e.nomLibre(m.nom, pour: m.id); e.membres[i] = m
+        }
+    }
+    @discardableResult public func inviter(_ m: Membre, _ p: UUID) -> UUID? {
+        guard !enMarche.contains(p), equipeComplete(p).membres.count < Equipe.membresMax else { return nil }
+        adapter(p) { e in var m = m; m.nom = e.nomLibre(m.nom); m.teinte = e.teinteLibre(); e.membres.append(m) }
+        return m.id
+    }
+    public func retirer(_ m: UUID, _ p: UUID) {
+        guard equipe(p).membres.contains(where: { $0.id != m }) else { return }
+        adapter(p) { e in e.membres.removeAll { $0.id == m }; if e.chefID == m { e.chefID = e.membres.first?.id } }
+    }
+    public func nommerChef(_ m: UUID, _ p: UUID) { reposer(m, false, p); adapter(p) { $0.chefID = m } }
+    /// Il reste toujours quelqu'un pour travailler.
+    public func reposer(_ m: UUID, _ oui: Bool, _ p: UUID) {
+        guard !enMarche.contains(p), !oui || equipe(p).membres.contains(where: { $0.id != m }) else { return }
+        modifier(p) { x in var r = x.repos ?? []; if oui { r.insert(m) } else { r.remove(m) }; x.repos = r.isEmpty ? nil : r }
+    }
+    public func revenirEquipe(_ p: UUID) { if !enMarche.contains(p) { modifier(p) { $0.surMesure = nil; $0.repos = nil } } }
     public func changerEquipe(_ e: UUID, _ p: UUID) {
-        guard !enMarche.contains(p), let x = equipes.first(where: { $0.id == e }), equipe(p).id != e else { return }
-        modifier(p) { $0.equipe = e }
+        guard !enMarche.contains(p), let x = equipes.first(where: { $0.id == e }), equipeComplete(p).id != e else { return }
+        modifier(p) { $0.equipe = e; $0.surMesure = nil; $0.repos = nil }
         dire(p, Message(.systeme, "L'équipe « \(x.nom) » prend le relais : \(x.membres.map(\.nom).joined(separator: ", "))."))
     }
     private func chef(_ id: UUID) throws -> Membre {
@@ -427,7 +472,7 @@ public final class Moteur: ObservableObject {
 
     /// Le membre tel qu'il est réglé maintenant ; il a pu changer d'IA depuis le plan.
     private func responsable(_ t: Tache, _ id: UUID) throws -> Membre {
-        guard let m = equipe(id).membre(t.responsable.id) else { throw Erreur.appel("\(t.responsable.nom) n'est plus dans l'équipe.") }
+        guard let m = equipe(id).membre(t.responsable.id) else { throw Erreur.appel("\(t.responsable.nom) n'est plus dans l'équipe, ou il est au repos.") }
         return m
     }
 

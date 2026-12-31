@@ -12,6 +12,8 @@ Une app Mac pour composer ta propre équipe d'IA et lui déléguer un projet. Tu
 
 Autant d'équipes que tu veux, jusqu'à 8 membres chacune. Pour chaque membre, tu choisis son nom, son rôle, son IA, son modèle, sa couleur, son symbole, et ce qu'il peut faire : rédiger, créer des fichiers, créer ou diriger des images, relire, donner son avis. Tu choisis aussi qui est le chef.
 
+Dans un salon, clique sur un membre pour changer son IA ou le mettre au repos, ou ajoute une IA : ça ne change que ce salon.
+
 ![L'écran Équipes](design/capture-equipes.png)
 
 | IA | Ce qu'il faut |
@@ -35,7 +37,7 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 
 ## Bon à savoir
 
-- **Tu gardes la main :** pause, arrêt, validation des images, nombre d'appels limité par demande.
+- **Tu gardes la main :** pause, bouton **Interrompre**, validation des images, nombre d'appels limité par demande.
 - **Tes fichiers :** joins-les avec le trombone ou glisse-les dans la conversation (PDF, Word, texte, code, CSV, images ; 20 par message, 50 Mo chacun). Ils sont copiés dans `recus/` et envoyés aux IA de l'équipe, donc aussi aux services en ligne si tu en utilises.
 - **Dossier du projet :** l'équipe écrit seulement dans le dossier du projet et n'exécute aucun code.
 - **Clés :** elles sont dans le trousseau de ton Mac, et ne partent qu'en https.
@@ -49,7 +51,7 @@ Si tu utilises Gemini, macOS demande aussi si Orboros peut contrôler Chrome. Ç
 
 - `scripts/build.sh` construit `dist/Orboros.app` ; `scripts/build.sh public` construit le `.zip` à publier
 - `swift test --disable-swift-testing` : tests du moteur avec de fausses IA
-- `swift run essai projet|equipe-dev|equipe-locale|image|gemini|local "texte" [fichiers…]` : essai réel, hors des vrais salons
+- `swift run essai projet|interrompre|equipe-dev|equipe-locale|image|gemini|local "texte" [fichiers…]` : essai réel, hors des vrais salons
 - `Orboros --capture <données> <projets> <sortie>` : dessine les écrans en PNG
 
 Le déroulé est dans `Sources/OrborosCore/Moteur.swift`, les équipes dans `Equipes.swift`, les appels aux IA dans `Fournisseurs.swift`.

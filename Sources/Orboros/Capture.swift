@@ -9,16 +9,17 @@ enum Capture {
         NSApp.setActivationPolicy(.accessory)
         let m = Moteur(stock: Stockage(racine: URL(fileURLWithPath: a[0]), projets: URL(fileURLWithPath: a[1])))
         let sortie = URL(fileURLWithPath: a[2])
+        let cat = Catalogue()
+        Task { await cat.actualiser([]) }
+        RunLoop.main.run(until: Date().addingTimeInterval(2))
         for sombre in [false, true] {
             let s = sombre ? "sombre" : "clair"
             image(Dashboard().environmentObject(m), 980, 1150, sombre, sortie.appendingPathComponent("dashboard-\(s).png"))
             if let p = m.projets.first {
-                image(Salon(id: p.id, joints: (p.messages.compactMap(\.fichiers).first ?? []).map { URL(fileURLWithPath: p.dossier).appendingPathComponent($0) }).environmentObject(m), 1100, 900, sombre, sortie.appendingPathComponent("salon-\(s).png"))
+                image(Salon(id: p.id, joints: (p.messages.compactMap(\.fichiers).first ?? []).map { URL(fileURLWithPath: p.dossier).appendingPathComponent($0) }).environmentObject(m).environmentObject(cat), 1100, 900, sombre, sortie.appendingPathComponent("salon-\(s).png"))
+                if let x = m.equipe(p.id).chef { image(ReglageMembre(id: p.id, membre: x.id).environmentObject(m).environmentObject(cat), 340, 420, sombre, sortie.appendingPathComponent("membre-\(s).png")) }
             }
         }
-        let cat = Catalogue()
-        Task { await cat.actualiser([]) }
-        RunLoop.main.run(until: Date().addingTimeInterval(2))
         for s in [false, true] { image(VueEquipes().environmentObject(m).environmentObject(cat), 1060, 820, s, sortie.appendingPathComponent("equipes-\(s ? "sombre" : "clair").png")) }
         image(Accueil {}.environmentObject(m), 800, 500, false, sortie.appendingPathComponent("accueil.png"))
         image(VueReglages().environmentObject(m).environmentObject(cat), 560, 560, false, sortie.appendingPathComponent("reglages.png"))

@@ -9,12 +9,12 @@ struct OrborosApp: App {
             Racine().environmentObject(m).environmentObject(cat).frame(minWidth: 980, minHeight: 560)
         }
         .defaultSize(width: 1320, height: 820)
-        .commands { CommandGroup(replacing: .newItem) { Button("Nouveau salon") { NotificationCenter.default.post(name: .nouveauSalon, object: nil) }.keyboardShortcut("n") } }
+        .commands { CommandGroup(replacing: .newItem) { Button("Nouveau salon") { NotificationCenter.default.post(name: .nouveauSalon, object: nil) }.keyboardShortcut("n"); Button("Renommer le salon…") { NotificationCenter.default.post(name: .renommerSalon, object: nil) }.keyboardShortcut("r") } }
         Settings { VueReglages().environmentObject(m).environmentObject(cat) }
     }
 }
 
-extension Notification.Name { static let nouveauSalon = Notification.Name("nouveauSalon") }
+extension Notification.Name { static let renommerSalon = Notification.Name("renommerSalon"); static let nouveauSalon = Notification.Name("nouveauSalon") }
 
 enum Ecran: Hashable { case dashboard, equipes, salon(UUID) }
 
@@ -27,6 +27,8 @@ struct Racine: View {
     @State private var nom = ""
     @State private var erreur: String?
     @State private var aOublier: Projet?
+    @State private var aRenommer: UUID?
+    @State private var nouveauNom = ""
 
     var body: some View {
         NavigationSplitView {
@@ -44,6 +46,7 @@ struct Racine: View {
                         }
                         .tag(Ecran.salon(p.id))
                         .contextMenu {
+                            Button("Renommer…") { NotificationCenter.default.post(name: .renommerSalon, object: p.id) }
                             Button("Ouvrir le dossier") { NSWorkspace.shared.open(URL(fileURLWithPath: p.dossier)) }
                             Button("Retirer le salon…") { aOublier = p }
                         }
@@ -71,6 +74,15 @@ struct Racine: View {
         }
         .onAppear { if ecran == nil, let p = m.projets.first { ecran = .salon(p.id) } }
         .onReceive(NotificationCenter.default.publisher(for: .nouveauSalon)) { _ in creation = true }
+        .onReceive(NotificationCenter.default.publisher(for: .renommerSalon)) { n in
+            let id = n.object as? UUID ?? { if case .salon(let x) = ecran { x } else { nil } }()
+            if let p = m.projet(id) { nouveauNom = p.nom; aRenommer = p.id }
+        }
+        .alert("Renommer le salon", isPresented: .init(get: { aRenommer != nil }, set: { if !$0 { aRenommer = nil } })) {
+            TextField("Nom", text: $nouveauNom)
+            Button("Renommer") { if let id = aRenommer { m.renommer(id, nouveauNom) } }
+            Button("Annuler", role: .cancel) {}
+        } message: { Text("Le dossier du projet garde son nom.") }
         .sheet(isPresented: $creation, onDismiss: { nom = "" }) { nouveau }
         .alert("Création impossible", isPresented: .init(get: { erreur != nil }, set: { if !$0 { erreur = nil } })) { Button("OK") {} } message: { Text(erreur ?? "") }
         .alert("Retirer « \(aOublier?.nom ?? "") » ?", isPresented: .init(get: { aOublier != nil }, set: { if !$0 { aOublier = nil } })) {

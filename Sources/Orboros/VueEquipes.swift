@@ -182,8 +182,7 @@ struct Fiche: View {
                 HStack(alignment: .top, spacing: 36) {
                     VStack(alignment: .leading, spacing: 16) {
                         champ("Nom") { TextField("Nom", text: $nom).textFieldStyle(.roundedBorder).labelsHidden().focused($ecritNom).onSubmit(garderNom) }
-                        champ("IA") { choixIA }
-                        champ("Modèle") { choixModele }
+                        ChoixIA(membre: $membre)
                         champ("Couleur") {
                             HStack(spacing: 9) {
                                 ForEach(Teinte.allCases, id: \.self) { t in
@@ -229,6 +228,7 @@ struct Fiche: View {
         .background(Console.rail).clipShape(RoundedRectangle(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Console.trait) }
         .onAppear { nom = membre.nom }.onDisappear(perform: garderNom)
         .onChange(of: ecritNom) { if !ecritNom { garderNom() } }
+        .onChange(of: membre.nom) { nom = membre.nom }
     }
 
     private func garderNom() {
@@ -236,9 +236,6 @@ struct Fiche: View {
         guard equipe.membre(membre.id) != nil else { return }
         let n = equipe.nomLibre(nom, pour: membre.id); nom = n
         if membre.nom != n { membre.nom = n }
-    }
-    private func champ<V: View>(_ t: String, @ViewBuilder _ v: () -> V) -> some View {
-        VStack(alignment: .leading, spacing: 6) { Text(t).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary); v() }
     }
     private func symbole(_ s: String?) -> some View {
         let on = membre.symbole == s
@@ -251,8 +248,25 @@ struct Fiche: View {
             .background(on ? membre.teinte.surface : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
         }.buttonStyle(.plain).help(s == nil ? "Logo de l'IA" : "Symbole").accessibilityLabel(s ?? "Logo de l'IA").accessibilityAddTraits(on ? .isSelected : [])
     }
+}
 
-    // MARK: IA et modèle
+func champ<V: View>(_ t: String, @ViewBuilder _ v: () -> V) -> some View {
+    VStack(alignment: .leading, spacing: 6) { Text(t).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary); v() }
+}
+
+extension Membre {
+    var nomModele: String { ia == .gemini ? "Chrome" : ia == .geminiCLI ? "Terminal" : modele.isEmpty ? "Aucun modèle" : ia == .claude ? modele.capitalized : modele }
+}
+
+/// L'IA et le modèle d'un membre, parmi ce qui est disponible.
+struct ChoixIA: View {
+    @EnvironmentObject var m: Moteur
+    @EnvironmentObject var cat: Catalogue
+    @Binding var membre: Membre
+    var body: some View {
+        champ("IA") { choixIA }
+        champ("Modèle") { choixModele }
+    }
 
     private enum Source: Hashable { case ia(IA), service(UUID) }
     private var choixIA: some View {
@@ -263,11 +277,13 @@ struct Fiche: View {
         }.labelsHidden()
     }
     private func changer(_ s: Source) {
+        var n = membre
+        defer { n.accorder(depuis: membre); membre = n }
         switch s {
         case .ia(let x):
-            membre.ia = x; membre.service = nil
-            membre.modele = x == .claude ? "sonnet" : x == .ollama ? Equipe.modeleLocal(cat.ollama ?? []) ?? "" : ""
-        case .service(let id): membre.ia = .service; membre.service = id; membre.modele = ""
+            n.ia = x; n.service = nil
+            n.modele = x == .claude ? "sonnet" : x == .ollama ? Equipe.modeleLocal(cat.ollama ?? []) ?? "" : ""
+        case .service(let id): n.ia = .service; n.service = id; n.modele = ""
         }
     }
     @ViewBuilder private var choixModele: some View {
@@ -286,7 +302,7 @@ struct Fiche: View {
         }
     }
     private func liste(_ l: [String], _ titre: @escaping (String) -> String) -> some View {
-        Picker("Modèle", selection: $membre.modele) {
+        Picker("Modèle", selection: .init(get: { membre.modele }, set: { v in var n = membre; n.modele = v; n.accorder(depuis: membre); membre = n })) {
             ForEach(l, id: \.self) { Text(titre($0)).tag($0) }
             if !l.contains(membre.modele) { Text(membre.modele.isEmpty ? "Choisis un modèle" : "\(membre.modele) (absent)").tag(membre.modele) }
         }.labelsHidden()

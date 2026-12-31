@@ -58,6 +58,22 @@ public struct Membre: Codable, Hashable, Identifiable, Sendable {
     public init(nom: String, role: String, ia: IA, modele: String = "", service: UUID? = nil, teinte: Teinte, symbole: String? = nil, talents: Set<Talent>) {
         self.nom = nom; self.role = role; self.ia = ia; self.modele = modele; self.service = service; self.teinte = teinte; self.symbole = symbole; self.talents = talents
     }
+    /// Le nom courant d'une IA : « Claude », « Mistral », « GPT »…
+    public static func nomIA(_ ia: IA, _ modele: String) -> String {
+        switch ia {
+        case .claude: return "Claude"
+        case .gemini, .geminiCLI: return "Gemini"
+        case .ollama, .service:
+            let noms = ["mistralai": "Mistral", "qwen": "Qwen", "deepseek": "DeepSeek", "googlegemini": "Gemini", "claude": "Claude", "meta": "Llama", "openai": "GPT", "x": "Grok"]
+            return logo(ia, modele).flatMap { noms[$0] } ?? (ia == .ollama ? "Local" : "IA")
+        }
+    }
+    static let roleLocal = " Tu tournes sur le Mac du patron : les données privées passent par toi. Tu es lent, donc prends des tâches courtes."
+    /// Après un changement d'IA, le nom et le rôle ne doivent pas mentir sur celle qui répond.
+    public mutating func accorder(depuis avant: Membre) {
+        if nom == Self.nomIA(avant.ia, avant.modele) { nom = Self.nomIA(ia, modele) }
+        if ia != .ollama { role = role.replacingOccurrences(of: Self.roleLocal, with: "") }
+    }
     public var carte: Carte { Carte(id: id, nom: nom, ia: ia, teinte: teinte, symbole: symbole, logo: Self.logo(ia, modele)) }
     /// Seul le site de Gemini sait dessiner ici.
     public func sait(_ t: Talent) -> Bool { talents.contains(t) && (t != .images || ia == .gemini) }
@@ -132,7 +148,7 @@ public extension Equipe {
             Membre(nom: "Gemini", role: "Tu apportes des idées, des recherches et un œil critique, et tu crées les images avec Nano Banana.", ia: .gemini, teinte: .bleu, talents: [.texte, .images, .avis]),
         ]
         if let m = modeleLocal(ollama) {
-            l.append(Membre(nom: Membre.logo(.ollama, m) == "mistralai" ? "Mistral" : "Local", role: "Tu résumes, tu tries et tu reformules. Tu tournes sur le Mac du patron : les données privées passent par toi. Tu es lent, donc prends des tâches courtes.", ia: .ollama, modele: m, teinte: .ambre, talents: [.texte]))
+            l.append(Membre(nom: Membre.logo(.ollama, m) == "mistralai" ? "Mistral" : "Local", role: "Tu résumes, tu tries et tu reformules." + Membre.roleLocal, ia: .ollama, modele: m, teinte: .ambre, talents: [.texte]))
         }
         return Equipe(nom: "Polyvalente", membres: l)
     }
